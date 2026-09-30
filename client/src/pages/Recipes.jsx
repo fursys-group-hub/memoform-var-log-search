@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useState } from 'react';
 import { api } from '../api/client.js';
 import ResponsiveTable from '../components/ResponsiveTable.jsx';
+import { sumByUnit, validateAmount } from '../lib/units.js';
 
 const ROLE_SUGGESTIONS = ['Base Polyol', 'Polyol', '첨가제', '촉매', '기타'];
 const emptyForm = { name: '', product_type: '', category: '', target_density: '', target_hardness: '', version_label: '', note: '', materials: [] };
@@ -12,6 +13,7 @@ export default function Recipes() {
   const [q, setQ] = useState('');
   const [editing, setEditing] = useState(null);
   const [error, setError] = useState('');
+  const [saving, setSaving] = useState(false);
 
   function load() {
     api.get(`/recipes${q ? `?q=${encodeURIComponent(q)}` : ''}`).then(setRecipes).catch((e) => setError(e.message));
@@ -99,12 +101,25 @@ export default function Recipes() {
     });
   }
 
-  const totalAmount = useMemo(() => {
-    if (!editing) return 0;
-    return editing.materials.reduce((sum, m) => sum + (Number(m.amount) || 0), 0);
+  const totalLines = useMemo(() => {
+    if (!editing) return [];
+    return sumByUnit(editing.materials.filter((m) => m.name.trim() && m.amount !== ''));
+  }, [editing]);
+
+  const amountErrors = useMemo(() => {
+    if (!editing) return {};
+    const errs = {};
+    editing.materials.forEach((m, idx) => {
+      if (!m.name.trim()) return;
+      const err = validateAmount(m.amount);
+      if (err) errs[idx] = err;
+    });
+    return errs;
   }, [editing]);
 
   async function save() {
+    if (!editing.name.trim()) { setError('레시피명을 입력하세요.'); return; }
+    if (Object.keys(amountErrors).length > 0) { setError('투입량 값을 확인하세요.'); return; }
     const payload = {
       ...editing,
       target_density: editing.target_density === '' ? null : Number(editing.target_density),
@@ -113,6 +128,7 @@ export default function Recipes() {
         .filter((m) => m.name.trim() && m.amount !== '')
         .map((m) => ({ material_id: m.material_id || undefined, material_name: m.name.trim(), amount: Number(m.amount), unit: m.unit || undefined, role: m.role || undefined })),
     };
+    setSaving(true);
     try {
       if (editing.id) await api.put(`/recipes/${editing.id}`, payload);
       else await api.post('/recipes', payload);
@@ -121,11 +137,18 @@ export default function Recipes() {
       loadMaterials();
     } catch (e) {
       setError(e.message);
+    } finally {
+      setSaving(false);
     }
   }
 
   async function remove(id) {
-    if (!confirm('이 레시피를 비활성화할까요?')) return;
+    let msg = '이 레시피를 비활성화할까요?';
+    try {
+      const impact = await api.get(`/recipes/${id}/impact`);
+      if (impact.production_count > 0) msg = `이 레시피를 사용한 생산기록이 ${impact.production_count}건 있습니다. 비활성화해도 과거 기록은 유지됩니다. 계속할까요?`;
+    } catch {}
+    if (!confirm(msg)) return;
     await api.del(`/recipes/${id}`);
     load();
   }
@@ -204,21 +227,31 @@ export default function Recipes() {
               {ROLE_SUGGESTIONS.map((r) => <option key={r} value={r} />)}
             </datalist>
             {editing.materials.map((m, idx) => (
-              <div className="material-row" key={idx}>
-                <input list="material-options" placeholder="원료명" value={m.name} onChange={(e) => updateMaterial(idx, 'name', e.target.value)} />
-                <input type="number" step="any" placeholder="투입량" value={m.amount} onChange={(e) => updateMaterial(idx, 'amount', e.target.value)} />
-                <input placeholder="단위" style={{ maxWidth: 70 }} value={m.unit} onChange={(e) => updateMaterial(idx, 'unit', e.target.value)} />
-                <input list="role-options" placeholder="역할(선택)" value={m.role} onChange={(e) => updateMaterial(idx, 'role', e.target.value)} />
-                <button className="btn-ghost" onClick={() => moveMaterialRow(idx, -1)} disabled={idx === 0}>↑</button>
-                <button className="btn-ghost" onClick={() => moveMaterialRow(idx, 1)} disabled={idx === editing.materials.length - 1}>↓</button>
-                <button className="btn-danger" onClick={() => removeMaterialRow(idx)}>x</button>
+              <div key={idx}>
+                <div className="material-row">
+                  <input list="material-options" placeholder="원료명" value={m.name} onChange={(e) => updateMaterial(idx, 'name', e.target.value)} />
+                  <input
+                    type="number" step="any" placeholder="투입량" value={m.amount}
+                    onChange={(e) => updateMaterial(idx, 'amount', e.target.value)}
+                    style={amountErrors[idx] ? { borderColor: 'var(--danger)' } : undefined}
+                  />
+                  <input placeholder="단위" style={{ maxWidth: 70 }} value={m.unit} onChange={(e) => updateMaterial(idx, 'unit', e.target.value)} />
+                  <input list="role-options" placeholder="역할(선택)" value={m.role} onChange={(e) => updateMaterial(idx, 'role', e.target.value)} />
+                  <button className="btn-ghost" onClick={() => moveMaterialRow(idx, -1)} disabled={idx === 0}>↑</button>
+                  <button className="btn-ghost" onClick={() => moveMaterialRow(idx, 1)} disabled={idx === editing.materials.length - 1}>↓</button>
+                  <button className="btn-danger" onClick={() => removeMaterialRow(idx)}>x</button>
+                </div>
+                {amountErrors[idx] && <div className="error-text" style={{ marginTop: -4 }}>{amountErrors[idx]}</div>}
               </div>
             ))}
-            <div style={{ textAlign: 'right', fontSize: 13, color: 'var(--text-muted)', marginBottom: 12 }}>총량: {totalAmount || 0}</div>
+            <p style={{ fontSize: 12, color: 'var(--text-muted)' }}>목록에 없는 원료명을 입력하면 저장 시 원료 목록에 자동으로 등록됩니다.</p>
+            <div style={{ textAlign: 'right', fontSize: 13, color: 'var(--text-muted)', marginBottom: 12 }}>
+              총량: {totalLines.length ? totalLines.join(' + ') : '0'}
+            </div>
 
-            <div className="modal-actions">
-              <button className="btn-ghost" onClick={() => setEditing(null)}>취소</button>
-              <button className="btn-primary" onClick={save}>저장</button>
+            <div className="modal-actions sticky">
+              <button className="btn-ghost" onClick={() => setEditing(null)} disabled={saving}>취소</button>
+              <button className="btn-primary" onClick={save} disabled={saving}>{saving ? '저장 중…' : '저장'}</button>
             </div>
           </div>
         </div>

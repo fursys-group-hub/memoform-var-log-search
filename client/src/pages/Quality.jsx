@@ -1,8 +1,9 @@
 import { useEffect, useState } from 'react';
-import { useSearchParams } from 'react-router-dom';
+import { useSearchParams, useNavigate } from 'react-router-dom';
 import { api } from '../api/client.js';
 
 export default function Quality() {
+  const navigate = useNavigate();
   const [searchParams, setSearchParams] = useSearchParams();
   const productionId = searchParams.get('production_id') || '';
   const [records, setRecords] = useState([]);
@@ -44,6 +45,7 @@ export default function Quality() {
   }
 
   const currentRecord = records.find((r) => String(r.id) === String(productionId));
+  const hasFail = Object.values(values).includes('불합격');
 
   return (
     <div>
@@ -111,6 +113,11 @@ export default function Quality() {
           <div className="modal-actions" style={{ justifyContent: 'flex-start' }}>
             <button className="btn-primary" onClick={save}>저장</button>
             {saved && <span style={{ color: 'var(--ok)', fontSize: 13, alignSelf: 'center' }}>저장되었습니다.</span>}
+            {hasFail && (
+              <button className="btn-danger" onClick={() => navigate(`/defects?production_id=${productionId}&prefill=1`)}>
+                불량 대응 기록 작성
+              </button>
+            )}
           </div>
         </div>
       )}

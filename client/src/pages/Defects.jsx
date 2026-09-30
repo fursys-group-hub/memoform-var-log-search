@@ -1,23 +1,34 @@
 import { useEffect, useState } from 'react';
+import { useSearchParams } from 'react-router-dom';
 import { api } from '../api/client.js';
 import ResponsiveTable from '../components/ResponsiveTable.jsx';
 
+const STATUS_OPTIONS = [
+  { value: 'in_progress', label: '진행 중' },
+  { value: 'confirmed', label: '효과 확인' },
+  { value: 'unresolved', label: '미해결' },
+];
+const statusLabel = (v) => STATUS_OPTIONS.find((s) => s.value === v)?.label || v;
+
 const emptyForm = {
   occurred_at: new Date().toISOString().slice(0, 10), product_type: '', production_id: '', defect_type_id: '',
-  description: '', condition_note: '', cause: '', action_taken: '', result_after: '', author: '', note: '',
+  description: '', condition_note: '', cause: '', action_taken: '', result_after: '', status: 'in_progress', author: '', note: '',
   variable_changes: [{ variable_key: '', before_value: '', after_value: '' }],
 };
 
 export default function Defects() {
+  const [searchParams] = useSearchParams();
   const [types, setTypes] = useState([]);
   const [varDefs, setVarDefs] = useState([]);
+  const [varKeys, setVarKeys] = useState([]);
   const [records, setRecords] = useState([]);
   const [results, setResults] = useState([]);
-  const [filters, setFilters] = useState({ product_type: '', from: '', to: '', defect_type_id: '', material: '', variable_key: '', variable_value: '', q: '' });
+  const [filters, setFilters] = useState({ product_type: '', from: '', to: '', defect_type_id: '', status: '', material: '', variable_key: '', variable_value: '', q: '' });
   const [editing, setEditing] = useState(null);
   const [detail, setDetail] = useState(null);
   const [newTypeLabel, setNewTypeLabel] = useState('');
   const [error, setError] = useState('');
+  const [saving, setSaving] = useState(false);
 
   function loadTypes() { api.get('/defects/types').then(setTypes).catch(() => {}); }
   function search() {
@@ -29,7 +40,26 @@ export default function Defects() {
   useEffect(() => {
     api.get('/production?limit=200').then(setRecords).catch(() => {});
     api.get('/settings/similarity').then(setVarDefs).catch(() => {});
+    api.get('/defects/variable-keys').then(setVarKeys).catch(() => {});
   }, []);
+
+  useEffect(() => {
+    const prodId = searchParams.get('production_id');
+    if (!prodId || searchParams.get('prefill') !== '1') return;
+    (async () => {
+      const production = await api.get(`/production/${prodId}`).catch(() => null);
+      const quality = await api.get(`/quality/${prodId}`).catch(() => []);
+      const failed = quality.filter((q) => q.value_text === '불합격').map((q) => q.item_label);
+      setEditing({
+        ...emptyForm,
+        product_type: production?.product_type || '',
+        production_id: prodId,
+        description: failed.length ? `품질검사 불합격: ${failed.join(', ')}` : '',
+      });
+    })();
+  }, [searchParams]);
+
+  const varLabelByKey = Object.fromEntries(varDefs.map((v) => [v.variable_key, v.label]));
 
   function openNew() { setEditing({ ...emptyForm }); }
 
@@ -46,6 +76,7 @@ export default function Defects() {
       cause: d.cause || '',
       action_taken: d.action_taken || '',
       result_after: d.result_after || '',
+      status: d.status || 'in_progress',
       author: d.author || '',
       note: d.note || '',
       variable_changes: d.variable_changes.length ? d.variable_changes.map((v) => ({ variable_key: v.variable_key, before_value: v.before_value || '', after_value: v.after_value || '' })) : [{ variable_key: '', before_value: '', after_value: '' }],
@@ -77,13 +108,16 @@ export default function Defects() {
   }
 
   async function save() {
+    if (!editing.occurred_at) { setError('발생일을 입력하세요.'); return; }
     const payload = { ...editing, variable_changes: editing.variable_changes.filter((c) => c.variable_key) };
+    setSaving(true);
     try {
       if (editing.id) await api.put(`/defects/${editing.id}`, payload);
       else await api.post('/defects', payload);
       setEditing(null);
       search();
-    } catch (e) { setError(e.message); }
+      api.get('/defects/variable-keys').then(setVarKeys).catch(() => {});
+    } catch (e) { setError(e.message); } finally { setSaving(false); }
   }
 
   async function remove(id) {
@@ -98,6 +132,7 @@ export default function Defects() {
     { key: 'defect_type_label', label: '불량유형' },
     { key: 'description', label: '불량 내용' },
     { key: 'action_taken', label: '조치 내용' },
+    { key: 'status', label: '조치상태', render: (r) => statusLabel(r.status) },
     { key: 'actions', label: '', render: (r) => (
       <span style={{ display: 'flex', gap: 6 }}>
         <button className="btn-ghost" onClick={(e) => { e.stopPropagation(); openEdit(r); }}>수정</button>
@@ -124,18 +159,24 @@ export default function Defects() {
             </select>
           </div>
           <div className="field"><label>원료</label><input value={filters.material} onChange={(e) => setFilters((f) => ({ ...f, material: e.target.value }))} /></div>
+          <div className="field"><label>조치상태</label>
+            <select value={filters.status} onChange={(e) => setFilters((f) => ({ ...f, status: e.target.value }))}>
+              <option value="">전체</option>
+              {STATUS_OPTIONS.map((s) => <option key={s.value} value={s.value}>{s.label}</option>)}
+            </select>
+          </div>
           <div className="field"><label>기간</label>
             <div style={{ display: 'flex', gap: 6 }}>
               <input type="date" value={filters.from} onChange={(e) => setFilters((f) => ({ ...f, from: e.target.value }))} />
               <input type="date" value={filters.to} onChange={(e) => setFilters((f) => ({ ...f, to: e.target.value }))} />
             </div>
           </div>
-          <div className="field"><label>생산변수</label>
+          <div className="field"><label>변수(직접 입력한 변경 변수 포함)</label>
             <div style={{ display: 'flex', gap: 6 }}>
-              <select value={filters.variable_key} onChange={(e) => setFilters((f) => ({ ...f, variable_key: e.target.value }))}>
-                <option value="">선택</option>
-                {varDefs.map((v) => <option key={v.variable_key} value={v.variable_key}>{v.label}</option>)}
-              </select>
+              <input list="all-var-keys" placeholder="변수명" value={filters.variable_key} onChange={(e) => setFilters((f) => ({ ...f, variable_key: e.target.value }))} />
+              <datalist id="all-var-keys">
+                {varKeys.map((k) => <option key={k} value={k}>{varLabelByKey[k] || k}</option>)}
+              </datalist>
               <input placeholder="값" value={filters.variable_value} onChange={(e) => setFilters((f) => ({ ...f, variable_value: e.target.value }))} />
             </div>
           </div>
@@ -192,7 +233,7 @@ export default function Defects() {
 
             <label>변경한 변수 (변경 전 / 후)</label>
             <datalist id="defect-var-options">
-              {varDefs.map((v) => <option key={v.variable_key} value={v.variable_key}>{v.label}</option>)}
+              {varKeys.map((k) => <option key={k} value={k}>{varLabelByKey[k] || k}</option>)}
             </datalist>
             {editing.variable_changes.map((c, idx) => (
               <div className="material-row" key={idx}>
@@ -206,13 +247,19 @@ export default function Defects() {
 
             <div className="field" style={{ marginTop: 12 }}><label>조치 후 결과</label><textarea rows={2} value={editing.result_after} onChange={(e) => updateField('result_after', e.target.value)} /></div>
             <div className="grid grid-2">
+              <div className="field">
+                <label>조치상태</label>
+                <select value={editing.status} onChange={(e) => updateField('status', e.target.value)}>
+                  {STATUS_OPTIONS.map((s) => <option key={s.value} value={s.value}>{s.label}</option>)}
+                </select>
+              </div>
               <div className="field"><label>작성자</label><input value={editing.author} onChange={(e) => updateField('author', e.target.value)} /></div>
               <div className="field"><label>비고</label><input value={editing.note} onChange={(e) => updateField('note', e.target.value)} /></div>
             </div>
 
-            <div className="modal-actions">
-              <button className="btn-ghost" onClick={() => setEditing(null)}>취소</button>
-              <button className="btn-primary" onClick={save}>저장</button>
+            <div className="modal-actions sticky">
+              <button className="btn-ghost" onClick={() => setEditing(null)} disabled={saving}>취소</button>
+              <button className="btn-primary" onClick={save} disabled={saving}>{saving ? '저장 중…' : '저장'}</button>
             </div>
           </div>
         </div>
@@ -221,16 +268,19 @@ export default function Defects() {
       {detail && (
         <div className="modal-backdrop" onClick={() => setDetail(null)}>
           <div className="modal" onClick={(e) => e.stopPropagation()}>
-            <h2>{detail.occurred_at} · {detail.defect_type_label || '-'}</h2>
+            <h2>{detail.occurred_at} · {detail.defect_type_label || '-'} · {statusLabel(detail.status)}</h2>
 
-            <label>당시 레시피 / 생산조건</label>
+            <label>불량 내용</label>
+            <p style={{ fontSize: 13 }}>{detail.description || '-'}</p>
+
+            <label>당시 배합 / 생산조건</label>
             <div className="card" style={{ marginBottom: 12 }}>
               {detail.production ? (
                 <>
                   <div style={{ fontSize: 13 }}>{detail.production.production_date} · {detail.production.recipe_name || '-'} · {detail.production.size || '-'} · LOT {detail.production.lot || '-'}</div>
                   {detail.production.recipe_materials?.length > 0 && (
                     <table style={{ marginTop: 8 }}>
-                      <thead><tr><th>원료</th><th>배합량</th><th>역할</th></tr></thead>
+                      <thead><tr><th>원료</th><th>투입량</th><th>역할</th></tr></thead>
                       <tbody>
                         {detail.production.recipe_materials.map((m, i) => (
                           <tr key={i}><td>{m.material_name}</td><td>{m.amount} {m.unit}</td><td>{m.role || ''}</td></tr>
@@ -240,26 +290,25 @@ export default function Defects() {
                   )}
                   {detail.production.variables?.map((v) => (
                     <div key={v.variable_key} style={{ display: 'flex', justifyContent: 'space-between', fontSize: 13, padding: '3px 0' }}>
-                      <span>{v.variable_key}</span><span>{v.value_number ?? v.value_text}</span>
+                      <span>{varLabelByKey[v.variable_key] || v.variable_key}</span><span>{v.value_number ?? v.value_text}</span>
                     </div>
                   ))}
                 </>
               ) : <span className="empty">{detail.condition_note || '기록된 조건 없음'}</span>}
             </div>
 
-            <label>대응 내용</label>
-            <div className="card" style={{ marginBottom: 12, fontSize: 13 }}>
-              <p><b>불량 내용</b> {detail.description || '-'}</p>
-              <p><b>원인 추정</b> {detail.cause || '-'}</p>
-              <p><b>조치 내용</b> {detail.action_taken || '-'}</p>
-            </div>
+            <label>원인 추정</label>
+            <p style={{ fontSize: 13 }}>{detail.cause || '-'}</p>
 
-            <label>변경 변수</label>
+            <label>조치 내용</label>
+            <p style={{ fontSize: 13 }}>{detail.action_taken || '-'}</p>
+
+            <label>변경 변수 (변경 전 → 후)</label>
             <div className="card" style={{ marginBottom: 12 }}>
               {detail.variable_changes.length === 0 && <span className="empty">없음</span>}
               {detail.variable_changes.map((c, i) => (
                 <div key={i} style={{ display: 'flex', justifyContent: 'space-between', fontSize: 13, padding: '3px 0' }}>
-                  <span>{c.variable_key}</span><span>{c.before_value} → {c.after_value}</span>
+                  <span>{varLabelByKey[c.variable_key] || c.variable_key}</span><span>{c.before_value} → {c.after_value}</span>
                 </div>
               ))}
             </div>

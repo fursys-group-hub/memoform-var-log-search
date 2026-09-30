@@ -1,4 +1,5 @@
 import { Hono } from 'hono';
+import { buildMaterialLineInserts } from '../../lib/materials.js';
 
 const app = new Hono();
 
@@ -23,6 +24,18 @@ app.get('/', async (c) => {
   return c.json(results);
 });
 
+async function loadMaterials(db, id) {
+  const { results } = await db
+    .prepare(
+      `SELECT pm.id, pm.material_id, m.name AS material_name, COALESCE(pm.unit, m.unit) AS unit, pm.amount, pm.seq, pm.role
+       FROM production_materials pm JOIN materials m ON m.id = pm.material_id
+       WHERE pm.production_id = ? ORDER BY pm.seq`
+    )
+    .bind(id)
+    .all();
+  return results;
+}
+
 app.get('/:id', async (c) => {
   const id = c.req.param('id');
   const db = c.env.DB;
@@ -35,7 +48,17 @@ app.get('/:id', async (c) => {
     .prepare('SELECT variable_key, value_number, value_text FROM production_variables WHERE production_id = ?')
     .bind(id)
     .all();
-  return c.json({ ...record, variables });
+  const materials = await loadMaterials(db, id);
+  return c.json({ ...record, variables, materials });
+});
+
+app.get('/:id/revisions', async (c) => {
+  const id = c.req.param('id');
+  const { results } = await c.env.DB
+    .prepare('SELECT id, revised_at, snapshot_json FROM production_record_revisions WHERE production_id = ? ORDER BY revised_at DESC')
+    .bind(id)
+    .all();
+  return c.json(results.map((r) => ({ id: r.id, revised_at: r.revised_at, snapshot: JSON.parse(r.snapshot_json) })));
 });
 
 function validateHeader(body) {
@@ -43,25 +66,22 @@ function validateHeader(body) {
   return null;
 }
 
-async function writeVariables(db, productionId, variables) {
+function writeVariableInserts(db, productionId, variables) {
   const entries = Object.entries(variables || {}).filter(([, v]) => v !== '' && v !== null && v !== undefined);
-  if (entries.length === 0) return;
-  await db.batch(
-    entries.map(([key, val]) => {
-      const num = Number(val);
-      const isNum = val !== '' && !Number.isNaN(num);
-      return db
-        .prepare('INSERT INTO production_variables (production_id, variable_key, value_number, value_text) VALUES (?, ?, ?, ?)')
-        .bind(productionId, key, isNum ? num : null, isNum ? null : String(val));
-    })
-  );
+  return entries.map(([key, val]) => {
+    const num = Number(val);
+    const isNum = val !== '' && !Number.isNaN(num);
+    return db
+      .prepare('INSERT INTO production_variables (production_id, variable_key, value_number, value_text) VALUES (?, ?, ?, ?)')
+      .bind(productionId, key, isNum ? num : null, isNum ? null : String(val));
+  });
 }
 
 app.post('/', async (c) => {
   const body = await c.req.json();
   const error = validateHeader(body);
   if (error) return c.json({ error }, 400);
-  const { production_date, product_type = null, recipe_id = null, size = null, lot = null, worker = null, note = null, variables = {} } = body;
+  const { production_date, product_type = null, recipe_id = null, size = null, lot = null, worker = null, note = null, variables = {}, materials = [] } = body;
   const db = c.env.DB;
 
   let recipeNameSnapshot = null;
@@ -78,7 +98,9 @@ app.post('/', async (c) => {
     .bind(production_date, product_type, recipe_id, recipeNameSnapshot, size, lot, worker, note)
     .run();
   const id = result.meta.last_row_id;
-  await writeVariables(db, id, variables);
+  const materialInserts = await buildMaterialLineInserts(db, 'production_materials', 'production_id', id, materials);
+  const writes = [...writeVariableInserts(db, id, variables), ...materialInserts];
+  if (writes.length > 0) await db.batch(writes);
   return c.json({ id }, 201);
 });
 
@@ -87,10 +109,12 @@ app.put('/:id', async (c) => {
   const body = await c.req.json();
   const error = validateHeader(body);
   if (error) return c.json({ error }, 400);
-  const { production_date, product_type = null, recipe_id = null, size = null, lot = null, worker = null, note = null, variables = {} } = body;
+  const { production_date, product_type = null, recipe_id = null, size = null, lot = null, worker = null, note = null, variables = {}, materials = [] } = body;
   const db = c.env.DB;
-  const existing = await db.prepare('SELECT id FROM production_records WHERE id = ?').bind(id).first();
+  const existing = await db.prepare('SELECT * FROM production_records WHERE id = ?').bind(id).first();
   if (!existing) return c.json({ error: 'not_found' }, 404);
+  const existingVariables = await db.prepare('SELECT variable_key, value_number, value_text FROM production_variables WHERE production_id = ?').bind(id).all();
+  const existingMaterials = await loadMaterials(db, id);
 
   let recipeNameSnapshot = null;
   if (recipe_id) {
@@ -98,7 +122,11 @@ app.put('/:id', async (c) => {
     recipeNameSnapshot = r ? r.name : null;
   }
 
+  const snapshot = JSON.stringify({ ...existing, variables: existingVariables.results, materials: existingMaterials });
+  const materialInserts = await buildMaterialLineInserts(db, 'production_materials', 'production_id', id, materials);
+
   await db.batch([
+    db.prepare('INSERT INTO production_record_revisions (production_id, snapshot_json) VALUES (?, ?)').bind(id, snapshot),
     db
       .prepare(
         `UPDATE production_records SET production_date=?, product_type=?, recipe_id=?, recipe_name_snapshot=?,
@@ -106,17 +134,37 @@ app.put('/:id', async (c) => {
       )
       .bind(production_date, product_type, recipe_id, recipeNameSnapshot, size, lot, worker, note, id),
     db.prepare('DELETE FROM production_variables WHERE production_id = ?').bind(id),
+    db.prepare('DELETE FROM production_materials WHERE production_id = ?').bind(id),
+    ...writeVariableInserts(db, id, variables),
+    ...materialInserts,
   ]);
-  await writeVariables(db, id, variables);
   return c.json({ ok: true });
+});
+
+app.get('/:id/impact', async (c) => {
+  const id = c.req.param('id');
+  const db = c.env.DB;
+  const [quality, defects] = await Promise.all([
+    db.prepare('SELECT COUNT(*) AS n FROM quality_results WHERE production_id = ?').bind(id).first(),
+    db.prepare('SELECT COUNT(*) AS n FROM defect_responses WHERE production_id = ?').bind(id).first(),
+  ]);
+  return c.json({ quality_count: quality?.n || 0, defect_count: defects?.n || 0 });
 });
 
 app.delete('/:id', async (c) => {
   const id = c.req.param('id');
   const db = c.env.DB;
+  const [quality, defects] = await Promise.all([
+    db.prepare('SELECT COUNT(*) AS n FROM quality_results WHERE production_id = ?').bind(id).first(),
+    db.prepare('SELECT COUNT(*) AS n FROM defect_responses WHERE production_id = ?').bind(id).first(),
+  ]);
+  if ((quality?.n || 0) > 0 || (defects?.n || 0) > 0) {
+    return c.json({ error: 'has_references', quality_count: quality?.n || 0, defect_count: defects?.n || 0 }, 409);
+  }
   await db.batch([
-    db.prepare('DELETE FROM quality_results WHERE production_id = ?').bind(id),
     db.prepare('DELETE FROM production_variables WHERE production_id = ?').bind(id),
+    db.prepare('DELETE FROM production_materials WHERE production_id = ?').bind(id),
+    db.prepare('DELETE FROM production_record_revisions WHERE production_id = ?').bind(id),
     db.prepare('DELETE FROM production_records WHERE id = ?').bind(id),
   ]);
   return c.json({ ok: true });

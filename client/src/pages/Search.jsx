@@ -7,6 +7,8 @@ export default function Search() {
   const [conditions, setConditions] = useState({});
   const [filters, setFilters] = useState({ from: '', to: '', product_type: '', recipe_id: '' });
   const [results, setResults] = useState(null);
+  const [mode, setMode] = useState('similarity');
+  const [comparedKeys, setComparedKeys] = useState([]);
   const [error, setError] = useState('');
   const [detail, setDetail] = useState(null);
 
@@ -14,6 +16,9 @@ export default function Search() {
     api.get('/settings/similarity').then(setVarDefs).catch(() => {});
     api.get('/recipes').then(setRecipes).catch(() => {});
   }, []);
+
+  const enabledVars = varDefs.filter((v) => v.is_enabled);
+  const disabledVars = varDefs.filter((v) => !v.is_enabled);
 
   async function runSearch() {
     setError('');
@@ -23,6 +28,8 @@ export default function Search() {
       const cleanFilters = Object.fromEntries(Object.entries(filters).filter(([, v]) => v !== '' && v != null));
       const data = await api.post('/search/similarity', { conditions: cleanConditions, filters: cleanFilters, limit: 20 });
       setResults(data.results);
+      setMode(data.mode);
+      setComparedKeys(data.compared_keys || []);
     } catch (e) {
       setError(e.message);
     }
@@ -42,6 +49,9 @@ export default function Search() {
     setDetail({ id: record.id, production, quality, recipe, varLabel });
   }
 
+  const usedMaterials = detail && (detail.production.materials?.length > 0 ? detail.production.materials : detail.recipe?.materials);
+  const usedMaterialsLabel = detail && detail.production.materials?.length > 0 ? '실제 투입 원료' : '레시피 구성(계획)';
+
   return (
     <div>
       <div className="page-header">
@@ -51,15 +61,20 @@ export default function Search() {
       {error && <div className="error-text">{error}</div>}
 
       <div className="card">
-        <label>검색 조건 (값을 입력한 변수만 비교합니다)</label>
+        <label>검색 조건 (값을 입력한 변수만 비교합니다. 조건을 비워두면 아래 필터로만 목록을 조회합니다.)</label>
         <div className="grid grid-3">
-          {varDefs.map((v) => (
+          {enabledVars.map((v) => (
             <div className="field" key={v.variable_key}>
               <label>{v.label}{v.unit ? ` (${v.unit})` : ''} · 가중치 {v.weight}</label>
               <input type="number" step="any" value={conditions[v.variable_key] ?? ''} onChange={(e) => setConditions((c) => ({ ...c, [v.variable_key]: e.target.value }))} />
             </div>
           ))}
         </div>
+        {disabledVars.length > 0 && (
+          <p style={{ fontSize: 12, color: 'var(--text-muted)' }}>
+            비활성 변수(설정에서 사용 안 함으로 지정되어 검색 비교에서 제외됨): {disabledVars.map((v) => v.label).join(', ')}
+          </p>
+        )}
 
         <label>추가 필터</label>
         <div className="grid grid-3">
@@ -82,20 +97,27 @@ export default function Search() {
             </div>
           </div>
         </div>
-        <button className="btn-primary" onClick={runSearch}>유사 조건 검색</button>
+        <button className="btn-primary" onClick={runSearch}>검색</button>
       </div>
 
       {results && (
         <div className="card">
-          <h2 style={{ marginTop: 0, fontSize: 15 }}>검색 결과 {results.length}건</h2>
+          <h2 style={{ marginTop: 0, fontSize: 15 }}>검색 결과 {results.length}건 {mode === 'list' && '(조건 없음 · 목록 조회)'}</h2>
           {results.length === 0 && <div className="empty">일치하는 기록이 없습니다.</div>}
           {results.map((r) => (
             <div className="result-item" key={r.id} onClick={() => openDetail(r)}>
               <div style={{ display: 'flex', justifyContent: 'space-between' }}>
-                <span>{r.production_date} · {r.product_type || '-'} · {r.recipe_name_snapshot || '-'} · {r.size || '-'} · LOT {r.lot || '-'}</span>
-                <span className="result-score">{(r.score * 100).toFixed(1)}%</span>
+                <span>
+                  {r.production_date} · {r.product_type || '-'} · {r.recipe_name_snapshot || '-'} · {r.size || '-'} · LOT {r.lot || '-'}
+                  {r.pass_fail && <span className={`badge ${r.pass_fail === '합격' ? 'badge-ok' : 'badge-warn'}`} style={{ marginLeft: 6 }}>{r.pass_fail}</span>}
+                </span>
+                {r.score != null && <span className="result-score">{(r.score * 100).toFixed(1)}%</span>}
               </div>
-              <div style={{ fontSize: 12, color: 'var(--text-muted)' }}>비교 변수 {r.matched_count}개</div>
+              <div style={{ fontSize: 12, color: 'var(--text-muted)' }}>
+                {r.matched_count > 0
+                  ? `비교 변수(${r.matched_count}/${comparedKeys.length}): ${r.matched_keys.join(', ')}`
+                  : comparedKeys.length > 0 ? '이 기록엔 비교 대상 변수 값이 없어 유사도를 계산하지 못했습니다.' : ''}
+              </div>
             </div>
           ))}
         </div>
@@ -106,21 +128,18 @@ export default function Search() {
           <div className="modal" onClick={(e) => e.stopPropagation()}>
             <h2>생산기록 상세 · {detail.production.production_date}</h2>
 
-            <label>레시피</label>
+            <label>{usedMaterialsLabel}</label>
             <div className="card" style={{ marginBottom: 12 }}>
-              {detail.recipe ? (
-                <>
-                  <div>{detail.recipe.name} ({detail.recipe.product_type || '-'})</div>
-                  <table style={{ marginTop: 8 }}>
-                    <thead><tr><th>원료</th><th>배합량</th></tr></thead>
-                    <tbody>
-                      {detail.recipe.materials.map((m) => (
-                        <tr key={m.id}><td>{m.material_name}</td><td>{m.amount} {m.unit}</td></tr>
-                      ))}
-                    </tbody>
-                  </table>
-                </>
-              ) : <span className="empty">연결된 레시피 없음</span>}
+              {usedMaterials?.length > 0 ? (
+                <table>
+                  <thead><tr><th>원료</th><th>투입량</th><th>역할</th></tr></thead>
+                  <tbody>
+                    {usedMaterials.map((m, i) => (
+                      <tr key={m.id ?? i}><td>{m.material_name}</td><td>{m.amount} {m.unit}</td><td>{m.role || ''}</td></tr>
+                    ))}
+                  </tbody>
+                </table>
+              ) : <span className="empty">기록된 원료 구성 없음</span>}
             </div>
 
             <label>생산변수</label>

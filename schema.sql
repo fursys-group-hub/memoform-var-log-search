@@ -37,6 +37,18 @@ CREATE TABLE IF NOT EXISTS recipe_materials (
   UNIQUE(recipe_id, material_id)
 );
 
+-- 생산 시 실제 투입한 원료(레시피와 별개 기록, 자유 입력, 레시피 수정 영향 없음)
+CREATE TABLE IF NOT EXISTS production_materials (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  production_id INTEGER NOT NULL REFERENCES production_records(id) ON DELETE CASCADE,
+  material_id INTEGER NOT NULL REFERENCES materials(id),
+  amount REAL NOT NULL,
+  seq INTEGER NOT NULL DEFAULT 0,
+  role TEXT,
+  unit TEXT,
+  UNIQUE(production_id, material_id)
+);
+
 CREATE TABLE IF NOT EXISTS production_records (
   id INTEGER PRIMARY KEY AUTOINCREMENT,
   production_date TEXT NOT NULL,
@@ -51,6 +63,14 @@ CREATE TABLE IF NOT EXISTS production_records (
   updated_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ','now'))
 );
 CREATE INDEX IF NOT EXISTS idx_production_date ON production_records(production_date);
+
+CREATE TABLE IF NOT EXISTS production_record_revisions (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  production_id INTEGER NOT NULL REFERENCES production_records(id) ON DELETE CASCADE,
+  revised_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ','now')),
+  snapshot_json TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_revisions_production ON production_record_revisions(production_id);
 
 -- 생산 시 실측 변수 (EAV, 향후 항목 추가 시 마이그레이션 불필요)
 CREATE TABLE IF NOT EXISTS production_variables (
@@ -146,6 +166,7 @@ CREATE TABLE IF NOT EXISTS defect_responses (
   cause TEXT,
   action_taken TEXT,
   result_after TEXT,
+  status TEXT NOT NULL DEFAULT 'in_progress',
   author TEXT,
   note TEXT,
   created_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ','now')),

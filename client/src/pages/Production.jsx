@@ -1,17 +1,27 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { api } from '../api/client.js';
 import ResponsiveTable from '../components/ResponsiveTable.jsx';
+import { sumByUnit, validateAmount } from '../lib/units.js';
 
-const emptyForm = { production_date: new Date().toISOString().slice(0, 10), product_type: '', recipe_id: '', size: '', lot: '', worker: '', note: '', variables: {} };
+const ROLE_SUGGESTIONS = ['Base Polyol', 'Polyol', '첨가제', '촉매', '기타'];
+const emptyRow = () => ({ material_id: '', name: '', amount: '', unit: '', role: '' });
+const emptyForm = { production_date: new Date().toISOString().slice(0, 10), product_type: '', recipe_id: '', size: '', lot: '', worker: '', note: '', variables: {}, materials: [emptyRow()] };
+
+function toFormMaterials(list) {
+  return (list || []).map((m) => ({ material_id: m.material_id, name: m.material_name, amount: m.amount, unit: m.unit || '', role: m.role || '' }));
+}
 
 export default function Production() {
   const navigate = useNavigate();
   const [records, setRecords] = useState([]);
   const [recipes, setRecipes] = useState([]);
+  const [materials, setMaterials] = useState([]);
   const [varDefs, setVarDefs] = useState([]);
   const [editing, setEditing] = useState(null);
+  const [revisions, setRevisions] = useState(null);
   const [error, setError] = useState('');
+  const [saving, setSaving] = useState(false);
   const [filters, setFilters] = useState({ from: '', to: '', product_type: '' });
 
   function load() {
@@ -26,9 +36,16 @@ export default function Production() {
   useEffect(() => {
     api.get('/recipes').then(setRecipes).catch(() => {});
     api.get('/settings/similarity').then(setVarDefs).catch(() => {});
+    api.get('/materials?order=recent').then(setMaterials).catch(() => {});
   }, []);
 
-  function openNew() { setEditing({ ...emptyForm }); }
+  const materialByName = useMemo(() => {
+    const map = {};
+    for (const m of materials) map[m.name.toLowerCase()] = m;
+    return map;
+  }, [materials]);
+
+  function openNew() { setEditing({ ...emptyForm, materials: [emptyRow()] }); }
 
   async function copyFrom(id) {
     if (!id) return;
@@ -41,7 +58,14 @@ export default function Production() {
       recipe_id: detail.recipe_id || '',
       size: detail.size || '',
       variables,
+      materials: toFormMaterials(detail.materials).concat([emptyRow()]),
     }));
+  }
+
+  async function loadRecipeMaterials() {
+    if (!editing.recipe_id) return;
+    const recipe = await api.get(`/recipes/${editing.recipe_id}`);
+    setEditing((e) => ({ ...e, materials: toFormMaterials(recipe.materials).concat([emptyRow()]) }));
   }
 
   async function openEdit(row) {
@@ -58,27 +82,97 @@ export default function Production() {
       worker: detail.worker || '',
       note: detail.note || '',
       variables,
+      materials: toFormMaterials(detail.materials).concat([emptyRow()]),
     });
+  }
+
+  async function openRevisions(row) {
+    const list = await api.get(`/production/${row.id}/revisions`);
+    setRevisions({ id: row.id, list });
   }
 
   function updateField(k, v) { setEditing((e) => ({ ...e, [k]: v })); }
   function updateVar(key, v) { setEditing((e) => ({ ...e, variables: { ...e.variables, [key]: v } })); }
 
+  function updateMaterial(idx, k, v) {
+    setEditing((e) => {
+      const rows = [...e.materials];
+      const row = { ...rows[idx], [k]: v };
+      if (k === 'name') {
+        const match = materialByName[v.trim().toLowerCase()];
+        row.material_id = match ? match.id : '';
+        if (match && !row.unit) row.unit = match.unit;
+      }
+      rows[idx] = row;
+      const isLast = idx === rows.length - 1;
+      if (isLast && v) rows.push(emptyRow());
+      return { ...e, materials: rows };
+    });
+  }
+  function removeMaterialRow(idx) {
+    setEditing((e) => {
+      const rows = e.materials.filter((_, i) => i !== idx);
+      return { ...e, materials: rows.length ? rows : [emptyRow()] };
+    });
+  }
+  function moveMaterialRow(idx, dir) {
+    setEditing((e) => {
+      const rows = [...e.materials];
+      const target = idx + dir;
+      if (target < 0 || target >= rows.length) return e;
+      [rows[idx], rows[target]] = [rows[target], rows[idx]];
+      return { ...e, materials: rows };
+    });
+  }
+
+  const totalLines = useMemo(() => {
+    if (!editing) return [];
+    return sumByUnit(editing.materials.filter((m) => m.name.trim() && m.amount !== ''));
+  }, [editing]);
+  const amountErrors = useMemo(() => {
+    if (!editing) return {};
+    const errs = {};
+    editing.materials.forEach((m, idx) => {
+      if (!m.name.trim()) return;
+      const err = validateAmount(m.amount);
+      if (err) errs[idx] = err;
+    });
+    return errs;
+  }, [editing]);
+
   async function save() {
+    if (!editing.production_date) { setError('생산일자를 입력하세요.'); return; }
+    if (Object.keys(amountErrors).length > 0) { setError('투입량 값을 확인하세요.'); return; }
+    const payload = {
+      ...editing,
+      materials: editing.materials
+        .filter((m) => m.name.trim() && m.amount !== '')
+        .map((m) => ({ material_id: m.material_id || undefined, material_name: m.name.trim(), amount: Number(m.amount), unit: m.unit || undefined, role: m.role || undefined })),
+    };
+    setSaving(true);
     try {
-      if (editing.id) await api.put(`/production/${editing.id}`, editing);
-      else await api.post('/production', editing);
+      if (editing.id) await api.put(`/production/${editing.id}`, payload);
+      else await api.post('/production', payload);
       setEditing(null);
       load();
+      api.get('/materials?order=recent').then(setMaterials).catch(() => {});
     } catch (e) {
       setError(e.message);
+    } finally {
+      setSaving(false);
     }
   }
 
   async function remove(id) {
-    if (!confirm('이 생산기록을 삭제할까요? (품질검사 기록도 함께 삭제됩니다)')) return;
-    await api.del(`/production/${id}`);
-    load();
+    try {
+      await api.del(`/production/${id}`);
+      load();
+      return;
+    } catch (e) {
+      if (String(e.message) !== 'has_references') { setError(e.message); return; }
+    }
+    const impact = await api.get(`/production/${id}/impact`);
+    alert(`품질검사 ${impact.quality_count}건, 불량대응 ${impact.defect_count}건이 이 기록에 연결되어 있어 삭제할 수 없습니다. 먼저 연결된 기록을 정리해주세요.`);
   }
 
   const columns = [
@@ -91,6 +185,7 @@ export default function Production() {
     { key: 'actions', label: '', render: (r) => (
       <span style={{ display: 'flex', gap: 6 }}>
         <button className="btn-ghost" onClick={(e) => { e.stopPropagation(); navigate(`/quality?production_id=${r.id}`); }}>품질검사</button>
+        <button className="btn-ghost" onClick={(e) => { e.stopPropagation(); openRevisions(r); }}>이력</button>
         <button className="btn-danger" onClick={(e) => { e.stopPropagation(); remove(r.id); }}>삭제</button>
       </span>
     ) },
@@ -120,7 +215,7 @@ export default function Production() {
             <h2>{editing.id ? '생산기록 수정' : '생산기록 등록'}</h2>
             {!editing.id && (
               <div className="field">
-                <label>이전 생산기록 복사 (제품구분/레시피/사이즈/변수 불러오기)</label>
+                <label>이전 생산기록 복사 (제품구분/레시피/사이즈/변수/원료 불러오기)</label>
                 <select defaultValue="" onChange={(e) => copyFrom(e.target.value)}>
                   <option value="">선택 안 함</option>
                   {records.slice(0, 30).map((r) => (
@@ -131,7 +226,7 @@ export default function Production() {
             )}
             <div className="grid grid-2">
               <div className="field">
-                <label>생산일</label>
+                <label>생산일 <span style={{ color: 'var(--danger)' }}>*</span></label>
                 <input type="date" value={editing.production_date} onChange={(e) => updateField('production_date', e.target.value)} />
               </div>
               <div className="field">
@@ -140,10 +235,13 @@ export default function Production() {
               </div>
               <div className="field">
                 <label>레시피</label>
-                <select value={editing.recipe_id} onChange={(e) => updateField('recipe_id', e.target.value)}>
-                  <option value="">선택 안 함</option>
-                  {recipes.map((r) => <option key={r.id} value={r.id}>{r.name}</option>)}
-                </select>
+                <div style={{ display: 'flex', gap: 6 }}>
+                  <select value={editing.recipe_id} onChange={(e) => updateField('recipe_id', e.target.value)}>
+                    <option value="">선택 안 함</option>
+                    {recipes.map((r) => <option key={r.id} value={r.id}>{r.name}</option>)}
+                  </select>
+                  <button type="button" className="btn-ghost" onClick={loadRecipeMaterials} disabled={!editing.recipe_id}>구성 불러오기</button>
+                </div>
               </div>
               <div className="field">
                 <label>사이즈</label>
@@ -157,6 +255,35 @@ export default function Production() {
                 <label>작업자</label>
                 <input value={editing.worker} onChange={(e) => updateField('worker', e.target.value)} />
               </div>
+            </div>
+
+            <label>실제 투입 원료 (원료 선택 또는 직접입력 / 투입량 / 단위 / 역할)</label>
+            <datalist id="pm-material-options">
+              {materials.map((m) => <option key={m.id} value={m.name} />)}
+            </datalist>
+            <datalist id="pm-role-options">
+              {ROLE_SUGGESTIONS.map((r) => <option key={r} value={r} />)}
+            </datalist>
+            {editing.materials.map((m, idx) => (
+              <div key={idx}>
+                <div className="material-row">
+                  <input list="pm-material-options" placeholder="원료명" value={m.name} onChange={(e) => updateMaterial(idx, 'name', e.target.value)} />
+                  <input
+                    type="number" step="any" placeholder="투입량" value={m.amount}
+                    onChange={(e) => updateMaterial(idx, 'amount', e.target.value)}
+                    style={amountErrors[idx] ? { borderColor: 'var(--danger)' } : undefined}
+                  />
+                  <input placeholder="단위" style={{ maxWidth: 70 }} value={m.unit} onChange={(e) => updateMaterial(idx, 'unit', e.target.value)} />
+                  <input list="pm-role-options" placeholder="역할(선택)" value={m.role} onChange={(e) => updateMaterial(idx, 'role', e.target.value)} />
+                  <button className="btn-ghost" onClick={() => moveMaterialRow(idx, -1)} disabled={idx === 0}>↑</button>
+                  <button className="btn-ghost" onClick={() => moveMaterialRow(idx, 1)} disabled={idx === editing.materials.length - 1}>↓</button>
+                  <button className="btn-danger" onClick={() => removeMaterialRow(idx)}>x</button>
+                </div>
+                {amountErrors[idx] && <div className="error-text" style={{ marginTop: -4 }}>{amountErrors[idx]}</div>}
+              </div>
+            ))}
+            <div style={{ textAlign: 'right', fontSize: 13, color: 'var(--text-muted)', marginBottom: 12 }}>
+              총량: {totalLines.length ? totalLines.join(' + ') : '0'}
             </div>
 
             <label>생산 변수</label>
@@ -174,9 +301,27 @@ export default function Production() {
               <textarea rows={2} value={editing.note} onChange={(e) => updateField('note', e.target.value)} />
             </div>
 
+            <div className="modal-actions sticky">
+              <button className="btn-ghost" onClick={() => setEditing(null)} disabled={saving}>취소</button>
+              <button className="btn-primary" onClick={save} disabled={saving}>{saving ? '저장 중…' : '저장'}</button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {revisions && (
+        <div className="modal-backdrop" onClick={() => setRevisions(null)}>
+          <div className="modal" onClick={(e) => e.stopPropagation()}>
+            <h2>수정 이력 (생산기록 #{revisions.id})</h2>
+            {revisions.list.length === 0 && <div className="empty">수정 이력이 없습니다.</div>}
+            {revisions.list.map((r) => (
+              <div className="card" key={r.id} style={{ marginBottom: 8, fontSize: 12 }}>
+                <div style={{ color: 'var(--text-muted)', marginBottom: 4 }}>{r.revised_at} 이전 값</div>
+                <pre style={{ whiteSpace: 'pre-wrap', margin: 0 }}>{JSON.stringify(r.snapshot, null, 2)}</pre>
+              </div>
+            ))}
             <div className="modal-actions">
-              <button className="btn-ghost" onClick={() => setEditing(null)}>취소</button>
-              <button className="btn-primary" onClick={save}>저장</button>
+              <button className="btn-ghost" onClick={() => setRevisions(null)}>닫기</button>
             </div>
           </div>
         </div>

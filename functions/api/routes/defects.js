@@ -7,14 +7,27 @@ app.get('/types', async (c) => {
   return c.json(results);
 });
 
+app.get('/variable-keys', async (c) => {
+  const { results } = await c.env.DB
+    .prepare(
+      `SELECT DISTINCT variable_key FROM (
+         SELECT variable_key FROM defect_variable_changes
+         UNION SELECT variable_key FROM similarity_settings
+       ) ORDER BY variable_key`
+    )
+    .all();
+  return c.json(results.map((r) => r.variable_key));
+});
+
 app.get('/', async (c) => {
-  const { product_type, from, to, defect_type_id, material, variable_key, variable_value, q } = c.req.query();
+  const { product_type, from, to, defect_type_id, status, material, variable_key, variable_value, q } = c.req.query();
   const conditions = [];
   const params = [];
   if (product_type) { conditions.push('d.product_type = ?'); params.push(product_type); }
   if (from) { conditions.push('d.occurred_at >= ?'); params.push(from); }
   if (to) { conditions.push('d.occurred_at <= ?'); params.push(to); }
   if (defect_type_id) { conditions.push('d.defect_type_id = ?'); params.push(defect_type_id); }
+  if (status) { conditions.push('d.status = ?'); params.push(status); }
   if (q) {
     conditions.push('(d.description LIKE ? OR d.cause LIKE ? OR d.action_taken LIKE ? OR d.result_after LIKE ?)');
     params.push(`%${q}%`, `%${q}%`, `%${q}%`, `%${q}%`);
@@ -22,19 +35,22 @@ app.get('/', async (c) => {
   if (material) {
     conditions.push(
       `d.production_id IN (
+        SELECT pm.production_id FROM production_materials pm JOIN materials m ON m.id = pm.material_id WHERE m.name LIKE ?
+        UNION
         SELECT p.id FROM production_records p JOIN recipe_materials rm ON rm.recipe_id = p.recipe_id
         JOIN materials m ON m.id = rm.material_id WHERE m.name LIKE ?
       )`
     );
-    params.push(`%${material}%`);
+    params.push(`%${material}%`, `%${material}%`);
   }
   if (variable_key) {
     conditions.push(
-      `d.production_id IN (SELECT production_id FROM production_variables WHERE variable_key = ?${
-        variable_value ? ' AND (value_number = ? OR value_text = ?)' : ''
-      })`
+      `(d.id IN (SELECT defect_id FROM defect_variable_changes WHERE variable_key = ?)
+        OR d.production_id IN (SELECT production_id FROM production_variables WHERE variable_key = ?${
+          variable_value ? ' AND (value_number = ? OR value_text = ?)' : ''
+        }))`
     );
-    params.push(variable_key);
+    params.push(variable_key, variable_key);
     if (variable_value) params.push(Number(variable_value), variable_value);
   }
   const where = conditions.length ? `WHERE ${conditions.join(' AND ')}` : '';
@@ -77,7 +93,17 @@ app.get('/:id', async (c) => {
         .bind(record.production_id)
         .all();
       production.variables = variables;
-      if (production.recipe_id) {
+      const { results: actualMaterials } = await db
+        .prepare(
+          `SELECT m.name AS material_name, COALESCE(pm.unit, m.unit) AS unit, pm.amount, pm.role
+           FROM production_materials pm JOIN materials m ON m.id = pm.material_id
+           WHERE pm.production_id = ? ORDER BY pm.seq`
+        )
+        .bind(record.production_id)
+        .all();
+      if (actualMaterials.length > 0) {
+        production.recipe_materials = actualMaterials;
+      } else if (production.recipe_id) {
         const { results: materials } = await db
           .prepare(
             `SELECT m.name AS material_name, COALESCE(rm.unit, m.unit) AS unit, rm.amount, rm.role
@@ -116,16 +142,16 @@ app.post('/', async (c) => {
   const {
     occurred_at, product_type = null, production_id = null, defect_type_id = null,
     description = null, condition_note = null, cause = null, action_taken = null,
-    result_after = null, author = null, note = null, variable_changes = [],
+    result_after = null, status = 'in_progress', author = null, note = null, variable_changes = [],
   } = body;
   const db = c.env.DB;
   const result = await db
     .prepare(
       `INSERT INTO defect_responses
-        (occurred_at, product_type, production_id, defect_type_id, description, condition_note, cause, action_taken, result_after, author, note)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
+        (occurred_at, product_type, production_id, defect_type_id, description, condition_note, cause, action_taken, result_after, status, author, note)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
     )
-    .bind(occurred_at, product_type, production_id, defect_type_id, description, condition_note, cause, action_taken, result_after, author, note)
+    .bind(occurred_at, product_type, production_id, defect_type_id, description, condition_note, cause, action_taken, result_after, status, author, note)
     .run();
   const id = result.meta.last_row_id;
   const inserts = await writeChanges(db, id, variable_changes);
@@ -141,7 +167,7 @@ app.put('/:id', async (c) => {
   const {
     occurred_at, product_type = null, production_id = null, defect_type_id = null,
     description = null, condition_note = null, cause = null, action_taken = null,
-    result_after = null, author = null, note = null, variable_changes = [],
+    result_after = null, status = 'in_progress', author = null, note = null, variable_changes = [],
   } = body;
   const db = c.env.DB;
   const existing = await db.prepare('SELECT id FROM defect_responses WHERE id = ?').bind(id).first();
@@ -152,10 +178,10 @@ app.put('/:id', async (c) => {
     db
       .prepare(
         `UPDATE defect_responses SET occurred_at=?, product_type=?, production_id=?, defect_type_id=?, description=?,
-          condition_note=?, cause=?, action_taken=?, result_after=?, author=?, note=?,
+          condition_note=?, cause=?, action_taken=?, result_after=?, status=?, author=?, note=?,
           updated_at=strftime('%Y-%m-%dT%H:%M:%fZ','now') WHERE id=?`
       )
-      .bind(occurred_at, product_type, production_id, defect_type_id, description, condition_note, cause, action_taken, result_after, author, note, id),
+      .bind(occurred_at, product_type, production_id, defect_type_id, description, condition_note, cause, action_taken, result_after, status, author, note, id),
     db.prepare('DELETE FROM defect_variable_changes WHERE defect_id = ?').bind(id),
     ...inserts,
   ]);

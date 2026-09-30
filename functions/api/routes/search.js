@@ -13,14 +13,15 @@ app.post('/similarity', async (c) => {
   const limit = Math.min(Number(body.limit) || 20, 100);
 
   const { results: settings } = await db
-    .prepare('SELECT variable_key, weight FROM similarity_settings WHERE is_enabled = 1')
+    .prepare('SELECT variable_key, label, weight FROM similarity_settings WHERE is_enabled = 1')
     .all();
   const weightByKey = Object.fromEntries(settings.map((s) => [s.variable_key, s.weight]));
+  const labelByKey = Object.fromEntries(settings.map((s) => [s.variable_key, s.label]));
 
+  // 값이 입력된(빈 문자열이 아닌) 변수만 비교 대상으로 한다. 0은 유효한 값으로 취급한다.
   const targetKeys = Object.keys(conditions).filter(
     (k) => weightByKey[k] != null && conditions[k] !== '' && conditions[k] !== null && !Number.isNaN(Number(conditions[k]))
   );
-  if (targetKeys.length === 0) return c.json({ results: [], compared_keys: [] });
 
   const whereParts = [];
   const params = [];
@@ -37,10 +38,21 @@ app.post('/similarity', async (c) => {
     )
     .bind(...params)
     .all();
-  if (candidates.length === 0) return c.json({ results: [], compared_keys: targetKeys });
+  if (candidates.length === 0) return c.json({ results: [], compared_keys: targetKeys, mode: targetKeys.length ? 'similarity' : 'list' });
 
   const ids = candidates.map((r) => r.id);
   const idPlaceholders = ids.map(() => '?').join(',');
+
+  // 수치 조건이 없으면(제품/레시피/기간 필터만) 점수 없이 목록만 반환한다.
+  if (targetKeys.length === 0) {
+    const { results: passFail } = await attachPassFail(db, ids, idPlaceholders);
+    return c.json({
+      results: candidates.slice(0, limit).map((cand) => ({ ...cand, score: null, matched_count: 0, matched_keys: [], pass_fail: passFail[cand.id] || null })),
+      compared_keys: [],
+      mode: 'list',
+    });
+  }
+
   const keyPlaceholders = targetKeys.map(() => '?').join(',');
   const { results: vars } = await db
     .prepare(
@@ -55,12 +67,14 @@ app.post('/similarity', async (c) => {
     (varsByProduction[v.production_id] ||= {})[v.variable_key] = v.value_number;
   }
 
+  const { results: passFail } = await attachPassFail(db, ids, idPlaceholders);
+
   const scored = candidates
     .map((cand) => {
       const values = varsByProduction[cand.id] || {};
       let weightedSum = 0;
       let weightTotal = 0;
-      let matchedCount = 0;
+      const matchedKeys = [];
       for (const key of targetKeys) {
         if (values[key] == null) continue;
         const target = Number(conditions[key]);
@@ -70,16 +84,27 @@ app.post('/similarity', async (c) => {
         const w = weightByKey[key] || 0;
         weightedSum += sim * w;
         weightTotal += w;
-        matchedCount += 1;
+        matchedKeys.push(labelByKey[key] || key);
       }
-      const score = weightTotal > 0 ? weightedSum / weightTotal : 0;
-      return { ...cand, score, matched_count: matchedCount };
+      const score = weightTotal > 0 ? weightedSum / weightTotal : null;
+      return { ...cand, score, matched_count: matchedKeys.length, matched_keys: matchedKeys, pass_fail: passFail[cand.id] || null };
     })
-    .filter((r) => r.matched_count > 0)
-    .sort((a, b) => b.score - a.score || b.matched_count - a.matched_count)
+    .sort((a, b) => (b.score ?? -1) - (a.score ?? -1) || b.matched_count - a.matched_count)
     .slice(0, limit);
 
-  return c.json({ results: scored, compared_keys: targetKeys });
+  return c.json({ results: scored, compared_keys: targetKeys.map((k) => labelByKey[k] || k), mode: 'similarity' });
 });
+
+async function attachPassFail(db, ids, idPlaceholders) {
+  const { results } = await db
+    .prepare(
+      `SELECT qr.production_id, qr.value_text FROM quality_results qr
+       JOIN quality_items qi ON qi.id = qr.quality_item_id
+       WHERE qi.key = 'pass_fail' AND qr.production_id IN (${idPlaceholders})`
+    )
+    .bind(...ids)
+    .all();
+  return { results: Object.fromEntries(results.map((r) => [r.production_id, r.value_text])) };
+}
 
 export default app;

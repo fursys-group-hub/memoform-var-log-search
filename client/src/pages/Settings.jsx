@@ -5,6 +5,7 @@ const TABS = [
   { key: 'materials', label: '원료 관리' },
   { key: 'quality', label: '품질검사 항목' },
   { key: 'similarity', label: '유사검색 가중치' },
+  { key: 'defects', label: '불량유형 관리' },
 ];
 
 export default function Settings() {
@@ -23,6 +24,7 @@ export default function Settings() {
       {tab === 'materials' && <MaterialsPanel />}
       {tab === 'quality' && <QualityItemsPanel />}
       {tab === 'similarity' && <SimilarityPanel />}
+      {tab === 'defects' && <DefectTypesPanel />}
     </div>
   );
 }
@@ -49,6 +51,13 @@ function MaterialsPanel() {
     load();
   }
 
+  async function remove(m) {
+    if (!confirm(`'${m.name}' 원료를 삭제할까요? (사용 중이면 자동으로 사용중지 처리됩니다)`)) return;
+    const res = await api.del(`/materials/${m.id}`);
+    load();
+    if (res.mode === 'deactivated') alert('이 원료는 레시피/생산기록에서 사용 중이라 삭제 대신 사용중지 처리했습니다.');
+  }
+
   return (
     <div className="card">
       {error && <div className="error-text">{error}</div>}
@@ -66,7 +75,10 @@ function MaterialsPanel() {
             <tr key={m.id}>
               <td>{m.name}</td><td>{m.code}</td><td>{m.unit}</td>
               <td><span className={`badge ${m.is_active ? 'badge-ok' : ''}`}>{m.is_active ? '사용' : '중지'}</span></td>
-              <td><button className="btn-ghost" onClick={() => toggleActive(m)}>{m.is_active ? '중지' : '재사용'}</button></td>
+              <td style={{ display: 'flex', gap: 6 }}>
+                <button className="btn-ghost" onClick={() => toggleActive(m)}>{m.is_active ? '중지' : '재사용'}</button>
+                <button className="btn-danger" onClick={() => remove(m)}>삭제</button>
+              </td>
             </tr>
           ))}
         </tbody>
@@ -179,6 +191,55 @@ function SimilarityPanel() {
         <div className="field"><label>단위</label><input value={form.unit} onChange={(e) => setForm((f) => ({ ...f, unit: e.target.value }))} /></div>
       </div>
       <button className="btn-primary" onClick={add}>추가</button>
+    </div>
+  );
+}
+
+function DefectTypesPanel() {
+  const [list, setList] = useState([]);
+  const [label, setLabel] = useState('');
+  const [error, setError] = useState('');
+
+  function load() { api.get('/settings/defect-types').then(setList).catch((e) => setError(e.message)); }
+  useEffect(load, []);
+
+  async function add() {
+    if (!label.trim()) return;
+    const key = label.trim().toLowerCase().replace(/\s+/g, '_');
+    try {
+      await api.post('/settings/defect-types', { key, label: label.trim() });
+      setLabel('');
+      load();
+    } catch (e) { setError(e.message); }
+  }
+
+  async function toggleActive(t) {
+    await api.put(`/settings/defect-types/${t.id}`, { label: t.label, is_active: t.is_active ? 0 : 1 });
+    load();
+  }
+
+  return (
+    <div className="card">
+      {error && <div className="error-text">{error}</div>}
+      <div className="field" style={{ maxWidth: 300 }}>
+        <label>불량유형명</label>
+        <div style={{ display: 'flex', gap: 6 }}>
+          <input value={label} onChange={(e) => setLabel(e.target.value)} />
+          <button className="btn-primary" onClick={add}>추가</button>
+        </div>
+      </div>
+      <table style={{ marginTop: 16 }}>
+        <thead><tr><th>불량유형</th><th>상태</th><th></th></tr></thead>
+        <tbody>
+          {list.map((t) => (
+            <tr key={t.id}>
+              <td>{t.label}</td>
+              <td><span className={`badge ${t.is_active ? 'badge-ok' : ''}`}>{t.is_active ? '사용' : '중지'}</span></td>
+              <td><button className="btn-ghost" onClick={() => toggleActive(t)}>{t.is_active ? '중지' : '재사용'}</button></td>
+            </tr>
+          ))}
+        </tbody>
+      </table>
     </div>
   );
 }
