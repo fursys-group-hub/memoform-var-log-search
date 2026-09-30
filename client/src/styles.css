@@ -111,9 +111,11 @@ tr:hover td { background: #fafaff; }
 .empty { color: var(--text-muted); font-size: 13px; padding: 20px 0; text-align: center; }
 .error-text { color: var(--danger); font-size: 13px; margin: 8px 0; }
 
-.material-row { display: flex; gap: 8px; align-items: center; margin-bottom: 8px; }
-.material-row select { flex: 2; }
-.material-row input { flex: 1; }
+.material-row { display: flex; gap: 6px; align-items: center; margin-bottom: 8px; flex-wrap: wrap; }
+.material-row input[list="material-options"] { flex: 2; min-width: 110px; }
+.material-row input[list="role-options"] { flex: 1; min-width: 90px; }
+.material-row input[type="number"] { flex: 1; min-width: 70px; }
+.material-row button { flex-shrink: 0; padding: 8px 10px; }
 
 .modal-backdrop {
   position: fixed; inset: 0; background: rgba(20, 20, 40, 0.35);

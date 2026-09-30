@@ -1,0 +1,278 @@
+import { useEffect, useState } from 'react';
+import { api } from '../api/client.js';
+import ResponsiveTable from '../components/ResponsiveTable.jsx';
+
+const emptyForm = {
+  occurred_at: new Date().toISOString().slice(0, 10), product_type: '', production_id: '', defect_type_id: '',
+  description: '', condition_note: '', cause: '', action_taken: '', result_after: '', author: '', note: '',
+  variable_changes: [{ variable_key: '', before_value: '', after_value: '' }],
+};
+
+export default function Defects() {
+  const [types, setTypes] = useState([]);
+  const [varDefs, setVarDefs] = useState([]);
+  const [records, setRecords] = useState([]);
+  const [results, setResults] = useState([]);
+  const [filters, setFilters] = useState({ product_type: '', from: '', to: '', defect_type_id: '', material: '', variable_key: '', variable_value: '', q: '' });
+  const [editing, setEditing] = useState(null);
+  const [detail, setDetail] = useState(null);
+  const [newTypeLabel, setNewTypeLabel] = useState('');
+  const [error, setError] = useState('');
+
+  function loadTypes() { api.get('/defects/types').then(setTypes).catch(() => {}); }
+  function search() {
+    const params = new URLSearchParams(Object.fromEntries(Object.entries(filters).filter(([, v]) => v)));
+    api.get(`/defects?${params.toString()}`).then(setResults).catch((e) => setError(e.message));
+  }
+
+  useEffect(() => { loadTypes(); search(); }, []);
+  useEffect(() => {
+    api.get('/production?limit=200').then(setRecords).catch(() => {});
+    api.get('/settings/similarity').then(setVarDefs).catch(() => {});
+  }, []);
+
+  function openNew() { setEditing({ ...emptyForm }); }
+
+  async function openEdit(row) {
+    const d = await api.get(`/defects/${row.id}`);
+    setEditing({
+      id: d.id,
+      occurred_at: d.occurred_at,
+      product_type: d.product_type || '',
+      production_id: d.production_id || '',
+      defect_type_id: d.defect_type_id || '',
+      description: d.description || '',
+      condition_note: d.condition_note || '',
+      cause: d.cause || '',
+      action_taken: d.action_taken || '',
+      result_after: d.result_after || '',
+      author: d.author || '',
+      note: d.note || '',
+      variable_changes: d.variable_changes.length ? d.variable_changes.map((v) => ({ variable_key: v.variable_key, before_value: v.before_value || '', after_value: v.after_value || '' })) : [{ variable_key: '', before_value: '', after_value: '' }],
+    });
+  }
+
+  async function openDetail(row) {
+    const d = await api.get(`/defects/${row.id}`);
+    setDetail(d);
+  }
+
+  function updateField(k, v) { setEditing((e) => ({ ...e, [k]: v })); }
+  function updateChange(idx, k, v) {
+    setEditing((e) => {
+      const rows = [...e.variable_changes];
+      rows[idx] = { ...rows[idx], [k]: v };
+      return { ...e, variable_changes: rows };
+    });
+  }
+  function addChangeRow() { setEditing((e) => ({ ...e, variable_changes: [...e.variable_changes, { variable_key: '', before_value: '', after_value: '' }] })); }
+  function removeChangeRow(idx) { setEditing((e) => ({ ...e, variable_changes: e.variable_changes.filter((_, i) => i !== idx) })); }
+
+  async function addType() {
+    if (!newTypeLabel.trim()) return;
+    const key = newTypeLabel.trim().toLowerCase().replace(/\s+/g, '_');
+    await api.post('/settings/defect-types', { key, label: newTypeLabel.trim() });
+    setNewTypeLabel('');
+    loadTypes();
+  }
+
+  async function save() {
+    const payload = { ...editing, variable_changes: editing.variable_changes.filter((c) => c.variable_key) };
+    try {
+      if (editing.id) await api.put(`/defects/${editing.id}`, payload);
+      else await api.post('/defects', payload);
+      setEditing(null);
+      search();
+    } catch (e) { setError(e.message); }
+  }
+
+  async function remove(id) {
+    if (!confirm('이 기록을 삭제할까요?')) return;
+    await api.del(`/defects/${id}`);
+    search();
+  }
+
+  const columns = [
+    { key: 'occurred_at', label: '발생일' },
+    { key: 'product_type', label: '제품' },
+    { key: 'defect_type_label', label: '불량유형' },
+    { key: 'description', label: '불량 내용' },
+    { key: 'action_taken', label: '조치 내용' },
+    { key: 'actions', label: '', render: (r) => (
+      <span style={{ display: 'flex', gap: 6 }}>
+        <button className="btn-ghost" onClick={(e) => { e.stopPropagation(); openEdit(r); }}>수정</button>
+        <button className="btn-danger" onClick={(e) => { e.stopPropagation(); remove(r.id); }}>삭제</button>
+      </span>
+    ) },
+  ];
+
+  return (
+    <div>
+      <div className="page-header">
+        <h1>불량 대응 이력</h1>
+        <p>불량 발생과 대응 내용을 기록하고, 같은 불량이 재발했을 때 과거 사례를 검색하세요.</p>
+      </div>
+      {error && <div className="error-text">{error}</div>}
+
+      <div className="card">
+        <div className="grid grid-3">
+          <div className="field"><label>제품</label><input value={filters.product_type} onChange={(e) => setFilters((f) => ({ ...f, product_type: e.target.value }))} /></div>
+          <div className="field"><label>불량유형</label>
+            <select value={filters.defect_type_id} onChange={(e) => setFilters((f) => ({ ...f, defect_type_id: e.target.value }))}>
+              <option value="">전체</option>
+              {types.map((t) => <option key={t.id} value={t.id}>{t.label}</option>)}
+            </select>
+          </div>
+          <div className="field"><label>원료</label><input value={filters.material} onChange={(e) => setFilters((f) => ({ ...f, material: e.target.value }))} /></div>
+          <div className="field"><label>기간</label>
+            <div style={{ display: 'flex', gap: 6 }}>
+              <input type="date" value={filters.from} onChange={(e) => setFilters((f) => ({ ...f, from: e.target.value }))} />
+              <input type="date" value={filters.to} onChange={(e) => setFilters((f) => ({ ...f, to: e.target.value }))} />
+            </div>
+          </div>
+          <div className="field"><label>생산변수</label>
+            <div style={{ display: 'flex', gap: 6 }}>
+              <select value={filters.variable_key} onChange={(e) => setFilters((f) => ({ ...f, variable_key: e.target.value }))}>
+                <option value="">선택</option>
+                {varDefs.map((v) => <option key={v.variable_key} value={v.variable_key}>{v.label}</option>)}
+              </select>
+              <input placeholder="값" value={filters.variable_value} onChange={(e) => setFilters((f) => ({ ...f, variable_value: e.target.value }))} />
+            </div>
+          </div>
+          <div className="field"><label>조치/결과 검색</label><input value={filters.q} onChange={(e) => setFilters((f) => ({ ...f, q: e.target.value }))} /></div>
+        </div>
+        <button className="btn-primary" onClick={search}>검색</button>
+        <button className="btn-ghost" style={{ marginLeft: 8 }} onClick={openNew}>+ 새 기록</button>
+      </div>
+
+      <div className="card">
+        <ResponsiveTable columns={columns} rows={results} rowKey={(r) => r.id} onRowClick={openDetail} />
+      </div>
+
+      {editing && (
+        <div className="modal-backdrop" onClick={() => setEditing(null)}>
+          <div className="modal" onClick={(e) => e.stopPropagation()}>
+            <h2>{editing.id ? '불량 대응 수정' : '새 불량 대응 기록'}</h2>
+            <div className="grid grid-2">
+              <div className="field"><label>발생일</label><input type="date" value={editing.occurred_at} onChange={(e) => updateField('occurred_at', e.target.value)} /></div>
+              <div className="field"><label>제품</label><input value={editing.product_type} onChange={(e) => updateField('product_type', e.target.value)} /></div>
+              <div className="field">
+                <label>불량유형</label>
+                <select value={editing.defect_type_id} onChange={(e) => updateField('defect_type_id', e.target.value)}>
+                  <option value="">선택</option>
+                  {types.map((t) => <option key={t.id} value={t.id}>{t.label}</option>)}
+                </select>
+              </div>
+              <div className="field">
+                <label>새 불량유형 추가</label>
+                <div style={{ display: 'flex', gap: 6 }}>
+                  <input value={newTypeLabel} onChange={(e) => setNewTypeLabel(e.target.value)} />
+                  <button className="btn-ghost" onClick={addType}>추가</button>
+                </div>
+              </div>
+              <div className="field" style={{ gridColumn: '1 / -1' }}>
+                <label>생산기록 연결 (선택 시 당시 레시피/생산조건을 참조합니다)</label>
+                <select value={editing.production_id} onChange={(e) => updateField('production_id', e.target.value)}>
+                  <option value="">연결 안 함</option>
+                  {records.map((r) => <option key={r.id} value={r.id}>{r.production_date} · {r.product_type || ''} · {r.recipe_name || ''} · LOT {r.lot || ''}</option>)}
+                </select>
+              </div>
+            </div>
+
+            {!editing.production_id && (
+              <div className="field">
+                <label>당시 주요 생산조건 (생산기록 미연결 시 직접 기록)</label>
+                <textarea rows={2} value={editing.condition_note} onChange={(e) => updateField('condition_note', e.target.value)} />
+              </div>
+            )}
+
+            <div className="field"><label>불량 내용</label><textarea rows={2} value={editing.description} onChange={(e) => updateField('description', e.target.value)} /></div>
+            <div className="field"><label>원인 추정</label><textarea rows={2} value={editing.cause} onChange={(e) => updateField('cause', e.target.value)} /></div>
+            <div className="field"><label>대응/조치 내용</label><textarea rows={2} value={editing.action_taken} onChange={(e) => updateField('action_taken', e.target.value)} /></div>
+
+            <label>변경한 변수 (변경 전 / 후)</label>
+            <datalist id="defect-var-options">
+              {varDefs.map((v) => <option key={v.variable_key} value={v.variable_key}>{v.label}</option>)}
+            </datalist>
+            {editing.variable_changes.map((c, idx) => (
+              <div className="material-row" key={idx}>
+                <input list="defect-var-options" placeholder="변수명" value={c.variable_key} onChange={(e) => updateChange(idx, 'variable_key', e.target.value)} />
+                <input placeholder="변경 전" value={c.before_value} onChange={(e) => updateChange(idx, 'before_value', e.target.value)} />
+                <input placeholder="변경 후" value={c.after_value} onChange={(e) => updateChange(idx, 'after_value', e.target.value)} />
+                <button className="btn-danger" onClick={() => removeChangeRow(idx)}>x</button>
+              </div>
+            ))}
+            <button className="btn-ghost" onClick={addChangeRow}>+ 변수 추가</button>
+
+            <div className="field" style={{ marginTop: 12 }}><label>조치 후 결과</label><textarea rows={2} value={editing.result_after} onChange={(e) => updateField('result_after', e.target.value)} /></div>
+            <div className="grid grid-2">
+              <div className="field"><label>작성자</label><input value={editing.author} onChange={(e) => updateField('author', e.target.value)} /></div>
+              <div className="field"><label>비고</label><input value={editing.note} onChange={(e) => updateField('note', e.target.value)} /></div>
+            </div>
+
+            <div className="modal-actions">
+              <button className="btn-ghost" onClick={() => setEditing(null)}>취소</button>
+              <button className="btn-primary" onClick={save}>저장</button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {detail && (
+        <div className="modal-backdrop" onClick={() => setDetail(null)}>
+          <div className="modal" onClick={(e) => e.stopPropagation()}>
+            <h2>{detail.occurred_at} · {detail.defect_type_label || '-'}</h2>
+
+            <label>당시 레시피 / 생산조건</label>
+            <div className="card" style={{ marginBottom: 12 }}>
+              {detail.production ? (
+                <>
+                  <div style={{ fontSize: 13 }}>{detail.production.production_date} · {detail.production.recipe_name || '-'} · {detail.production.size || '-'} · LOT {detail.production.lot || '-'}</div>
+                  {detail.production.recipe_materials?.length > 0 && (
+                    <table style={{ marginTop: 8 }}>
+                      <thead><tr><th>원료</th><th>배합량</th><th>역할</th></tr></thead>
+                      <tbody>
+                        {detail.production.recipe_materials.map((m, i) => (
+                          <tr key={i}><td>{m.material_name}</td><td>{m.amount} {m.unit}</td><td>{m.role || ''}</td></tr>
+                        ))}
+                      </tbody>
+                    </table>
+                  )}
+                  {detail.production.variables?.map((v) => (
+                    <div key={v.variable_key} style={{ display: 'flex', justifyContent: 'space-between', fontSize: 13, padding: '3px 0' }}>
+                      <span>{v.variable_key}</span><span>{v.value_number ?? v.value_text}</span>
+                    </div>
+                  ))}
+                </>
+              ) : <span className="empty">{detail.condition_note || '기록된 조건 없음'}</span>}
+            </div>
+
+            <label>대응 내용</label>
+            <div className="card" style={{ marginBottom: 12, fontSize: 13 }}>
+              <p><b>불량 내용</b> {detail.description || '-'}</p>
+              <p><b>원인 추정</b> {detail.cause || '-'}</p>
+              <p><b>조치 내용</b> {detail.action_taken || '-'}</p>
+            </div>
+
+            <label>변경 변수</label>
+            <div className="card" style={{ marginBottom: 12 }}>
+              {detail.variable_changes.length === 0 && <span className="empty">없음</span>}
+              {detail.variable_changes.map((c, i) => (
+                <div key={i} style={{ display: 'flex', justifyContent: 'space-between', fontSize: 13, padding: '3px 0' }}>
+                  <span>{c.variable_key}</span><span>{c.before_value} → {c.after_value}</span>
+                </div>
+              ))}
+            </div>
+
+            <label>조치 후 결과</label>
+            <p style={{ fontSize: 13 }}>{detail.result_after || '-'}</p>
+
+            <div className="modal-actions">
+              <button className="btn-ghost" onClick={() => setDetail(null)}>닫기</button>
+            </div>
+          </div>
+        </div>
+      )}
+    </div>
+  );
+}

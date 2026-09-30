@@ -30,6 +30,20 @@ export default function Production() {
 
   function openNew() { setEditing({ ...emptyForm }); }
 
+  async function copyFrom(id) {
+    if (!id) return;
+    const detail = await api.get(`/production/${id}`);
+    const variables = {};
+    for (const v of detail.variables) variables[v.variable_key] = v.value_number ?? v.value_text ?? '';
+    setEditing((e) => ({
+      ...e,
+      product_type: detail.product_type || '',
+      recipe_id: detail.recipe_id || '',
+      size: detail.size || '',
+      variables,
+    }));
+  }
+
   async function openEdit(row) {
     const detail = await api.get(`/production/${row.id}`);
     const variables = {};
@@ -104,6 +118,17 @@ export default function Production() {
         <div className="modal-backdrop" onClick={() => setEditing(null)}>
           <div className="modal" onClick={(e) => e.stopPropagation()}>
             <h2>{editing.id ? '생산기록 수정' : '생산기록 등록'}</h2>
+            {!editing.id && (
+              <div className="field">
+                <label>이전 생산기록 복사 (제품구분/레시피/사이즈/변수 불러오기)</label>
+                <select defaultValue="" onChange={(e) => copyFrom(e.target.value)}>
+                  <option value="">선택 안 함</option>
+                  {records.slice(0, 30).map((r) => (
+                    <option key={r.id} value={r.id}>{r.production_date} · {r.product_type || ''} · {r.recipe_name || ''} · {r.lot || ''}</option>
+                  ))}
+                </select>
+              </div>
+            )}
             <div className="grid grid-2">
               <div className="field">
                 <label>생산일</label>

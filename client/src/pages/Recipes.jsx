@@ -1,25 +1,38 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import { api } from '../api/client.js';
 import ResponsiveTable from '../components/ResponsiveTable.jsx';
 
+const ROLE_SUGGESTIONS = ['Base Polyol', 'Polyol', '첨가제', '촉매', '기타'];
 const emptyForm = { name: '', product_type: '', category: '', target_density: '', target_hardness: '', version_label: '', note: '', materials: [] };
+const emptyRow = () => ({ material_id: '', name: '', amount: '', unit: '', role: '' });
 
 export default function Recipes() {
   const [recipes, setRecipes] = useState([]);
   const [materials, setMaterials] = useState([]);
   const [q, setQ] = useState('');
-  const [editing, setEditing] = useState(null); // null = closed, {} = new, object = edit
+  const [editing, setEditing] = useState(null);
   const [error, setError] = useState('');
 
   function load() {
     api.get(`/recipes${q ? `?q=${encodeURIComponent(q)}` : ''}`).then(setRecipes).catch((e) => setError(e.message));
   }
+  function loadMaterials() {
+    api.get('/materials?order=recent').then(setMaterials).catch(() => {});
+  }
 
   useEffect(() => { load(); }, [q]);
-  useEffect(() => { api.get('/materials').then(setMaterials).catch(() => {}); }, []);
+  useEffect(loadMaterials, []);
 
-  async function openNew() {
-    setEditing({ ...emptyForm });
+  const materialByName = useMemo(() => {
+    const map = {};
+    for (const m of materials) map[m.name.toLowerCase()] = m;
+    return map;
+  }, [materials]);
+
+  function openNew() { setEditing({ ...emptyForm, materials: [emptyRow()] }); }
+
+  function toFormMaterials(list) {
+    return list.map((m) => ({ material_id: m.material_id, name: m.material_name, amount: m.amount, unit: m.unit || '', role: m.role || '' }));
   }
 
   async function openEdit(row) {
@@ -33,33 +46,79 @@ export default function Recipes() {
       target_hardness: detail.target_hardness ?? '',
       version_label: detail.version_label || '',
       note: detail.note || '',
-      materials: detail.materials.map((m) => ({ material_id: m.material_id, amount: m.amount })),
+      materials: toFormMaterials(detail.materials).concat([emptyRow()]),
+    });
+  }
+
+  async function copyRow(row) {
+    const detail = await api.get(`/recipes/${row.id}`);
+    setEditing({
+      name: `${detail.name} (복사)`,
+      product_type: detail.product_type || '',
+      category: detail.category || '',
+      target_density: detail.target_density ?? '',
+      target_hardness: detail.target_hardness ?? '',
+      version_label: '',
+      note: detail.note || '',
+      materials: toFormMaterials(detail.materials).concat([emptyRow()]),
     });
   }
 
   function updateField(k, v) { setEditing((e) => ({ ...e, [k]: v })); }
+
   function updateMaterial(idx, k, v) {
     setEditing((e) => {
-      const materials = [...e.materials];
-      materials[idx] = { ...materials[idx], [k]: v };
-      return { ...e, materials };
+      const rows = [...e.materials];
+      const row = { ...rows[idx], [k]: v };
+      if (k === 'name') {
+        const match = materialByName[v.trim().toLowerCase()];
+        row.material_id = match ? match.id : '';
+        if (match && !row.unit) row.unit = match.unit;
+      }
+      rows[idx] = row;
+      const isLast = idx === rows.length - 1;
+      if (isLast && v) rows.push(emptyRow());
+      return { ...e, materials: rows };
     });
   }
-  function addMaterialRow() { setEditing((e) => ({ ...e, materials: [...e.materials, { material_id: '', amount: '' }] })); }
-  function removeMaterialRow(idx) { setEditing((e) => ({ ...e, materials: e.materials.filter((_, i) => i !== idx) })); }
+
+  function removeMaterialRow(idx) {
+    setEditing((e) => {
+      const rows = e.materials.filter((_, i) => i !== idx);
+      return { ...e, materials: rows.length ? rows : [emptyRow()] };
+    });
+  }
+
+  function moveMaterialRow(idx, dir) {
+    setEditing((e) => {
+      const rows = [...e.materials];
+      const target = idx + dir;
+      if (target < 0 || target >= rows.length) return e;
+      [rows[idx], rows[target]] = [rows[target], rows[idx]];
+      return { ...e, materials: rows };
+    });
+  }
+
+  const totalAmount = useMemo(() => {
+    if (!editing) return 0;
+    return editing.materials.reduce((sum, m) => sum + (Number(m.amount) || 0), 0);
+  }, [editing]);
 
   async function save() {
     const payload = {
       ...editing,
       target_density: editing.target_density === '' ? null : Number(editing.target_density),
       target_hardness: editing.target_hardness === '' ? null : Number(editing.target_hardness),
-      materials: editing.materials.filter((m) => m.material_id && m.amount !== '').map((m) => ({ material_id: Number(m.material_id), amount: Number(m.amount) })),
+      materials: editing.materials
+        .filter((m) => m.name.trim() && m.amount !== '')
+        .map((m) => ({ material_id: m.material_id || undefined, material_name: m.name.trim(), amount: Number(m.amount), unit: m.unit || undefined, role: m.role || undefined })),
     };
     try {
       if (editing.id) await api.put(`/recipes/${editing.id}`, payload);
       else await api.post('/recipes', payload);
       setEditing(null);
       load();
+      loadMaterials();
     } catch (e) {
       setError(e.message);
     }
@@ -79,6 +138,7 @@ export default function Recipes() {
     { key: 'target_hardness', label: '목표경도' },
     { key: 'actions', label: '', render: (r) => (
       <span style={{ display: 'flex', gap: 6 }}>
+        <button className="btn-ghost" onClick={(e) => { e.stopPropagation(); copyRow(r); }}>복사</button>
         <button className="btn-ghost" onClick={(e) => { e.stopPropagation(); openEdit(r); }}>수정</button>
         <button className="btn-danger" onClick={(e) => { e.stopPropagation(); remove(r.id); }}>삭제</button>
       </span>
@@ -136,20 +196,25 @@ export default function Recipes() {
               <textarea rows={2} value={editing.note} onChange={(e) => updateField('note', e.target.value)} />
             </div>
 
-            <label>배합 구성 (원료 / 배합량)</label>
+            <label>배합 구성 (원료 선택 또는 직접입력 / 투입량 / 단위 / 역할)</label>
+            <datalist id="material-options">
+              {materials.map((m) => <option key={m.id} value={m.name} />)}
+            </datalist>
+            <datalist id="role-options">
+              {ROLE_SUGGESTIONS.map((r) => <option key={r} value={r} />)}
+            </datalist>
             {editing.materials.map((m, idx) => (
               <div className="material-row" key={idx}>
-                <select value={m.material_id} onChange={(e) => updateMaterial(idx, 'material_id', e.target.value)}>
-                  <option value="">원료 선택</option>
-                  {materials.map((mat) => (
-                    <option key={mat.id} value={mat.id}>{mat.name}</option>
-                  ))}
-                </select>
-                <input type="number" step="any" placeholder="배합량" value={m.amount} onChange={(e) => updateMaterial(idx, 'amount', e.target.value)} />
+                <input list="material-options" placeholder="원료명" value={m.name} onChange={(e) => updateMaterial(idx, 'name', e.target.value)} />
+                <input type="number" step="any" placeholder="투입량" value={m.amount} onChange={(e) => updateMaterial(idx, 'amount', e.target.value)} />
+                <input placeholder="단위" style={{ maxWidth: 70 }} value={m.unit} onChange={(e) => updateMaterial(idx, 'unit', e.target.value)} />
+                <input list="role-options" placeholder="역할(선택)" value={m.role} onChange={(e) => updateMaterial(idx, 'role', e.target.value)} />
+                <button className="btn-ghost" onClick={() => moveMaterialRow(idx, -1)} disabled={idx === 0}>↑</button>
+                <button className="btn-ghost" onClick={() => moveMaterialRow(idx, 1)} disabled={idx === editing.materials.length - 1}>↓</button>
                 <button className="btn-danger" onClick={() => removeMaterialRow(idx)}>x</button>
               </div>
             ))}
-            <button className="btn-ghost" onClick={addMaterialRow}>+ 원료 추가</button>
+            <div style={{ textAlign: 'right', fontSize: 13, color: 'var(--text-muted)', marginBottom: 12 }}>총량: {totalAmount || 0}</div>
 
             <div className="modal-actions">
               <button className="btn-ghost" onClick={() => setEditing(null)}>취소</button>

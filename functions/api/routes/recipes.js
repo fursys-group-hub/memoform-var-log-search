@@ -25,7 +25,7 @@ app.get('/:id', async (c) => {
   if (!recipe) return c.json({ error: 'not_found' }, 404);
   const { results: materials } = await db
     .prepare(
-      `SELECT rm.id, rm.material_id, m.name AS material_name, m.unit, rm.amount, rm.seq
+      `SELECT rm.id, rm.material_id, m.name AS material_name, COALESCE(rm.unit, m.unit) AS unit, rm.amount, rm.seq, rm.role
        FROM recipe_materials rm JOIN materials m ON m.id = rm.material_id
        WHERE rm.recipe_id = ? ORDER BY rm.seq`
     )
@@ -37,6 +37,32 @@ app.get('/:id', async (c) => {
 function validateHeader(body) {
   if (!body.name || !String(body.name).trim()) return '레시피명을 입력하세요.';
   return null;
+}
+
+// 각 행은 material_id(기존 원료) 또는 material_name(직접입력, 신규 원료 즉시 생성)을 받는다.
+async function resolveMaterialId(db, m) {
+  if (m.material_id) return Number(m.material_id);
+  const name = String(m.material_name || '').trim();
+  if (!name) return null;
+  const existing = await db.prepare('SELECT id FROM materials WHERE name = ?').bind(name).first();
+  if (existing) return existing.id;
+  const created = await db.prepare('INSERT INTO materials (name, unit) VALUES (?, ?)').bind(name, m.unit || 'kg').run();
+  return created.meta.last_row_id;
+}
+
+async function buildMaterialInserts(db, recipeId, materials) {
+  const inserts = [];
+  let seq = 0;
+  for (const m of materials) {
+    const materialId = await resolveMaterialId(db, m);
+    if (!materialId || m.amount === '' || m.amount === null || m.amount === undefined) continue;
+    inserts.push(
+      db
+        .prepare('INSERT INTO recipe_materials (recipe_id, material_id, amount, seq, role, unit) VALUES (?, ?, ?, ?, ?, ?)')
+        .bind(recipeId, materialId, Number(m.amount), seq++, m.role || null, m.unit || null)
+    );
+  }
+  return inserts;
 }
 
 app.post('/', async (c) => {
@@ -53,15 +79,8 @@ app.post('/', async (c) => {
     .bind(name, product_type, category, target_density, target_hardness, version_label, note)
     .run();
   const id = result.meta.last_row_id;
-  if (materials.length > 0) {
-    await db.batch(
-      materials.map((m, idx) =>
-        db
-          .prepare('INSERT INTO recipe_materials (recipe_id, material_id, amount, seq) VALUES (?, ?, ?, ?)')
-          .bind(id, m.material_id, m.amount, idx)
-      )
-    );
-  }
+  const inserts = await buildMaterialInserts(db, id, materials);
+  if (inserts.length > 0) await db.batch(inserts);
   return c.json({ id }, 201);
 });
 
@@ -75,6 +94,7 @@ app.put('/:id', async (c) => {
   const existing = await db.prepare('SELECT id FROM recipes WHERE id = ?').bind(id).first();
   if (!existing) return c.json({ error: 'not_found' }, 404);
 
+  const inserts = await buildMaterialInserts(db, id, materials);
   await db.batch([
     db
       .prepare(
@@ -83,11 +103,7 @@ app.put('/:id', async (c) => {
       )
       .bind(name, product_type, category, target_density, target_hardness, version_label, note, id),
     db.prepare('DELETE FROM recipe_materials WHERE recipe_id = ?').bind(id),
-    ...materials.map((m, idx) =>
-      db
-        .prepare('INSERT INTO recipe_materials (recipe_id, material_id, amount, seq) VALUES (?, ?, ?, ?)')
-        .bind(id, m.material_id, m.amount, idx)
-    ),
+    ...inserts,
   ]);
   return c.json({ ok: true });
 });

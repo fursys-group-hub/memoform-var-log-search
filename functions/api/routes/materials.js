@@ -4,8 +4,15 @@ const app = new Hono();
 
 app.get('/', async (c) => {
   const includeInactive = c.req.query('include_inactive') === '1';
-  const where = includeInactive ? '' : 'WHERE is_active = 1';
-  const { results } = await c.env.DB.prepare(`SELECT * FROM materials ${where} ORDER BY name`).all();
+  const where = includeInactive ? '' : 'WHERE m.is_active = 1';
+  const orderByRecent = c.req.query('order') === 'recent';
+  const orderClause = orderByRecent
+    ? 'ORDER BY last_used_at IS NULL, last_used_at DESC, name'
+    : 'ORDER BY name';
+  const { results } = await c.env.DB.prepare(
+    `SELECT m.*, (SELECT MAX(r.updated_at) FROM recipe_materials rm JOIN recipes r ON r.id = rm.recipe_id WHERE rm.material_id = m.id) AS last_used_at
+     FROM materials m ${where} ${orderClause}`
+  ).all();
   return c.json(results);
 });
 

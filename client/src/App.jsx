@@ -4,6 +4,7 @@ import Recipes from './pages/Recipes.jsx';
 import Production from './pages/Production.jsx';
 import Quality from './pages/Quality.jsx';
 import Search from './pages/Search.jsx';
+import Defects from './pages/Defects.jsx';
 import Settings from './pages/Settings.jsx';
 
 const NAV_ITEMS = [
@@ -12,6 +13,7 @@ const NAV_ITEMS = [
   { to: '/production', label: '생산기록' },
   { to: '/quality', label: '품질검사' },
   { to: '/search', label: '유사검색' },
+  { to: '/defects', label: '불량 대응' },
   { to: '/settings', label: '설정' },
 ];
 
@@ -41,6 +43,7 @@ export default function App() {
           <Route path="/production" element={<Production />} />
           <Route path="/quality" element={<Quality />} />
           <Route path="/search" element={<Search />} />
+          <Route path="/defects" element={<Defects />} />
           <Route path="/settings" element={<Settings />} />
         </Routes>
       </main>

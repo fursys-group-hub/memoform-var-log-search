@@ -56,4 +56,28 @@ app.put('/quality-items/:id', async (c) => {
   return c.json({ ok: true });
 });
 
+app.get('/defect-types', async (c) => {
+  const { results } = await c.env.DB.prepare('SELECT * FROM defect_types ORDER BY sort_order').all();
+  return c.json(results);
+});
+
+app.post('/defect-types', async (c) => {
+  const { key, label } = await c.req.json();
+  if (!key || !label) return c.json({ error: 'key, label은 필수입니다.' }, 400);
+  const { results } = await c.env.DB.prepare('SELECT COALESCE(MAX(sort_order), 0) + 1 AS n FROM defect_types').all();
+  const sortOrder = results[0]?.n || 1;
+  const result = await c.env.DB
+    .prepare('INSERT INTO defect_types (key, label, sort_order) VALUES (?, ?, ?)')
+    .bind(key, label, sortOrder)
+    .run();
+  return c.json({ id: result.meta.last_row_id }, 201);
+});
+
+app.put('/defect-types/:id', async (c) => {
+  const id = c.req.param('id');
+  const { label, is_active } = await c.req.json();
+  await c.env.DB.prepare('UPDATE defect_types SET label=?, is_active=? WHERE id=?').bind(label, is_active ? 1 : 0, id).run();
+  return c.json({ ok: true });
+});
+
 export default app;
