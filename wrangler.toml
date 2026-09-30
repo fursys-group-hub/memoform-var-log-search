@@ -5,4 +5,4 @@ pages_build_output_dir = "client/dist"
 [[d1_databases]]
 binding = "DB"
 database_name = "foamnote-db"
-database_id = "REPLACE_WITH_WRANGLER_D1_CREATE_OUTPUT"
+database_id = "983b6024-b11e-493a-a222-dbfd7946976b"
