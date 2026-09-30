@@ -118,5 +118,4 @@ INSERT OR IGNORE INTO similarity_settings (variable_key, label, unit, weight, so
   ('material_temp_c', '원료온도', 'C', 1, 4),
   ('room_temp_c', '실내온도', 'C', 1, 5),
   ('humidity_pct', '습도', '%', 1, 6),
-  ('mold_temp_c', '몰드온도', 'C', 1, 7),
-  ('rise_height_mm', '발포높이', 'mm', 1, 8);
+  ('rise_height_mm', '발포높이', 'mm', 1, 7);
