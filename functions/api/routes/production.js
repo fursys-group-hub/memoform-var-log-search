@@ -9,6 +9,8 @@ app.get('/', async (c) => {
   const to = c.req.query('to');
   const productType = c.req.query('product_type');
   const recipeId = c.req.query('recipe_id');
+  const specimenNo = c.req.query('specimen_no');
+  const q = c.req.query('q'); // 시편번호/LOT 부분검색
   const limit = Math.min(Number(c.req.query('limit')) || 100, 500);
   const conditions = [];
   const params = [];
@@ -16,6 +18,8 @@ app.get('/', async (c) => {
   if (to) { conditions.push('p.production_date <= ?'); params.push(to); }
   if (productType) { conditions.push('p.product_type = ?'); params.push(productType); }
   if (recipeId) { conditions.push('p.recipe_id = ?'); params.push(recipeId); }
+  if (specimenNo) { conditions.push('p.specimen_no = ?'); params.push(specimenNo); } // 정확일치: 중복 확인용
+  if (q) { conditions.push('(p.specimen_no LIKE ? OR p.lot LIKE ?)'); params.push(`%${q}%`, `%${q}%`); }
   const where = conditions.length ? `WHERE ${conditions.join(' AND ')}` : '';
   const { results } = await c.env.DB.prepare(
     `SELECT p.*, r.name AS recipe_name
@@ -98,7 +102,7 @@ app.post('/', async (c) => {
   const db = c.env.DB;
   const error = validateHeader(body) || validateMaterialLines(body.materials) || (await validateVariables(db, body.variables));
   if (error) return c.json({ error }, 400);
-  const { production_date, product_type = null, recipe_id = null, size = null, lot = null, worker = null, note = null, variables = {}, materials = [] } = body;
+  const { production_date, product_type = null, recipe_id = null, size = null, lot = null, specimen_no = null, baseline_confirmed = null, worker = null, note = null, variables = {}, materials = [] } = body;
 
   let recipeNameSnapshot = null;
   if (recipe_id) {
@@ -108,10 +112,10 @@ app.post('/', async (c) => {
 
   const result = await db
     .prepare(
-      `INSERT INTO production_records (production_date, product_type, recipe_id, recipe_name_snapshot, size, lot, worker, note)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?)`
+      `INSERT INTO production_records (production_date, product_type, recipe_id, recipe_name_snapshot, size, lot, specimen_no, baseline_confirmed, worker, note)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
     )
-    .bind(production_date, product_type, recipe_id, recipeNameSnapshot, size, lot, worker, note)
+    .bind(production_date, product_type, recipe_id, recipeNameSnapshot, size, lot, specimen_no, baseline_confirmed == null ? null : (baseline_confirmed ? 1 : 0), worker, note)
     .run();
   const id = result.meta.last_row_id;
   const materialInserts = await buildMaterialLineInserts(db, 'production_materials', 'production_id', id, materials);
@@ -126,7 +130,7 @@ app.put('/:id', async (c) => {
   const db = c.env.DB;
   const error = validateHeader(body) || validateMaterialLines(body.materials) || (await validateVariables(db, body.variables));
   if (error) return c.json({ error }, 400);
-  const { production_date, product_type = null, recipe_id = null, size = null, lot = null, worker = null, note = null, variables = {}, materials = [] } = body;
+  const { production_date, product_type = null, recipe_id = null, size = null, lot = null, specimen_no = null, baseline_confirmed = null, worker = null, note = null, variables = {}, materials = [] } = body;
   const existing = await db.prepare('SELECT * FROM production_records WHERE id = ?').bind(id).first();
   if (!existing) return c.json({ error: 'not_found' }, 404);
   const existingVariables = await db.prepare('SELECT variable_key, value_number, value_text FROM production_variables WHERE production_id = ?').bind(id).all();
@@ -146,9 +150,9 @@ app.put('/:id', async (c) => {
     db
       .prepare(
         `UPDATE production_records SET production_date=?, product_type=?, recipe_id=?, recipe_name_snapshot=?,
-          size=?, lot=?, worker=?, note=?, updated_at=strftime('%Y-%m-%dT%H:%M:%fZ','now') WHERE id=?`
+          size=?, lot=?, specimen_no=?, baseline_confirmed=?, worker=?, note=?, updated_at=strftime('%Y-%m-%dT%H:%M:%fZ','now') WHERE id=?`
       )
-      .bind(production_date, product_type, recipe_id, recipeNameSnapshot, size, lot, worker, note, id),
+      .bind(production_date, product_type, recipe_id, recipeNameSnapshot, size, lot, specimen_no, baseline_confirmed == null ? null : (baseline_confirmed ? 1 : 0), worker, note, id),
     db.prepare('DELETE FROM production_variables WHERE production_id = ?').bind(id),
     db.prepare('DELETE FROM production_materials WHERE production_id = ?').bind(id),
     ...writeVariableInserts(db, id, variables),

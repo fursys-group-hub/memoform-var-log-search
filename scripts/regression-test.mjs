@@ -208,6 +208,32 @@ async function main() {
   r = await api('DELETE', `/production/${winterId}`);
   check('품질/불량 연결된 생산기록 삭제 차단(409)', r.status === 409, JSON.stringify(r.json));
 
+  // ---------- 빠른 시편 기록: 시편번호/기준확정 ----------
+  r = await api('POST', '/production', {
+    production_date: '2026-09-01', product_type: 'TEST_QA', recipe_id: recipeId,
+    specimen_no: 'TEST_QA_SPEC_001', baseline_confirmed: true,
+    materials: [{ material_id: polId, amount: 100, role: 'Polyol' }, { material_id: mdiId, amount: 38, role: 'MDI' }],
+  });
+  const specimenId = r.json?.id;
+  check('시편 등록(기준대로 발포, baseline_confirmed=true)', r.status === 201 && !!specimenId, JSON.stringify(r.json));
+
+  r = await api('GET', `/production/${specimenId}`);
+  check('시편 조회 시 specimen_no/baseline_confirmed 저장 확인', r.json?.specimen_no === 'TEST_QA_SPEC_001' && r.json?.baseline_confirmed === 1, JSON.stringify(r.json));
+
+  r = await api('GET', `/production?specimen_no=${encodeURIComponent('TEST_QA_SPEC_001')}`);
+  check('시편번호 정확일치 검색(중복 확인용)으로 검출', Array.isArray(r.json) && r.json.some((p) => p.id === specimenId), JSON.stringify(r.json));
+
+  r = await api('GET', `/production?specimen_no=${encodeURIComponent('TEST_QA_SPEC_NOPE')}`);
+  check('존재하지 않는 시편번호는 0건(중복 아님)', Array.isArray(r.json) && r.json.length === 0, JSON.stringify(r.json));
+
+  r = await api('GET', `/production?q=${encodeURIComponent('TEST_QA_SPEC')}`);
+  check('시편번호 부분검색(q) 동작', Array.isArray(r.json) && r.json.some((p) => p.id === specimenId), JSON.stringify(r.json));
+
+  r = await api('POST', '/search/similarity', { conditions: {}, filters: { q: 'TEST_QA_SPEC_001' } });
+  check('유사검색 필터에서도 시편번호(q) 검색 동작', Array.isArray(r.json?.results) && r.json.results.some((p) => p.id === specimenId), JSON.stringify(r.json));
+
+  await api('DELETE', `/production/${specimenId}`);
+
   // ---------- 정리: TEST_QA_* 로 식별되는 데이터만 삭제 ----------
   await api('DELETE', `/defects/${defectId}`);
   await api('PUT', `/quality/${winterId}`, { results: {} }); // quality_results 비우기(전용 삭제 API 없음)

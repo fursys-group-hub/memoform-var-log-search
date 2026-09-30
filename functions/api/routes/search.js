@@ -41,11 +41,12 @@ app.post('/similarity', async (c) => {
   if (filters.to) { whereParts.push('p.production_date <= ?'); params.push(filters.to); }
   if (filters.product_type) { whereParts.push('p.product_type = ?'); params.push(filters.product_type); }
   if (filters.recipe_id) { whereParts.push('p.recipe_id = ?'); params.push(filters.recipe_id); }
+  if (filters.q) { whereParts.push('(p.specimen_no LIKE ? OR p.lot LIKE ?)'); params.push(`%${filters.q}%`, `%${filters.q}%`); }
   const where = whereParts.length ? `WHERE ${whereParts.join(' AND ')}` : '';
 
   const { results: candidates } = await db
     .prepare(
-      `SELECT p.id, p.production_date, p.product_type, p.recipe_id, p.recipe_name_snapshot, p.size, p.lot, p.worker, p.note
+      `SELECT p.id, p.production_date, p.product_type, p.recipe_id, p.recipe_name_snapshot, p.size, p.lot, p.specimen_no, p.worker, p.note
        FROM production_records p ${where} ORDER BY p.production_date DESC LIMIT 2000`
     )
     .bind(...params)

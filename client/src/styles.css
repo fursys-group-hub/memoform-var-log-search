@@ -21,7 +21,10 @@ body {
   color: var(--text);
 }
 
+:root { padding-top: env(safe-area-inset-top, 0px); padding-bottom: env(safe-area-inset-bottom, 0px); }
 .app-shell { display: flex; min-height: 100vh; }
+
+.bottom-nav { display: none; }
 
 .sidebar {
   width: 220px;
@@ -122,10 +125,25 @@ tr:hover td { background: #fafaff; }
 .material-row input[type="number"] { flex: 1; min-width: 70px; }
 .material-row button { flex-shrink: 0; padding: 8px 10px; }
 
+.mat-card { border: 1px solid var(--border); border-radius: 10px; padding: 10px 12px; margin-bottom: 8px; background: #fff; }
+.mat-card-main { display: flex; gap: 8px; align-items: center; }
+.mat-card-main input[data-role="name"] { flex: 2; min-width: 0; }
+.mat-card-main input[data-role="amount"] { flex: 1; min-width: 0; }
+.mat-card-main input[data-role="unit"] { width: 56px; flex-shrink: 0; }
+.mat-card-actions { display: flex; gap: 6px; margin-top: 6px; justify-content: flex-end; }
+.mat-card-actions button { padding: 6px 10px; font-size: 12px; min-height: 36px; }
+
+.chip-row { display: flex; gap: 6px; flex-wrap: wrap; margin-bottom: 10px; }
+.chip { border: 1px solid var(--border); background: #fff; border-radius: 999px; padding: 6px 12px; font-size: 12px; color: var(--text-muted); cursor: pointer; }
+.chip.active { background: var(--primary); border-color: var(--primary); color: #fff; }
+
+.plan-badge { display: inline-block; font-size: 11px; padding: 1px 7px; border-radius: 999px; background: #eef0fb; color: #5a5fbf; margin-left: 6px; }
+.confirmed-badge { display: inline-block; font-size: 11px; padding: 1px 7px; border-radius: 999px; background: #e6f6f0; color: var(--ok); margin-left: 6px; }
+
 .modal-backdrop {
   position: fixed; inset: 0; background: rgba(20, 20, 40, 0.35);
   display: flex; align-items: flex-start; justify-content: center;
-  padding: 40px 16px; overflow-y: auto; z-index: 20;
+  padding: 40px 16px; overflow-y: auto; z-index: 40;
 }
 .modal {
   background: #fff; border-radius: var(--radius); padding: 20px; width: 100%; max-width: 560px;
@@ -140,6 +158,7 @@ tr:hover td { background: #fafaff; }
 @media (max-width: 860px) {
   .modal-backdrop { padding: 0; align-items: stretch; }
   .modal { max-width: none; max-height: 100vh; height: 100vh; border-radius: 0; }
+  .modal-actions.sticky { padding-bottom: calc(12px + env(safe-area-inset-bottom, 0px)); }
 }
 
 .result-item { border: 1px solid var(--border); border-radius: 10px; padding: 12px 14px; margin-bottom: 10px; cursor: pointer; }
@@ -148,11 +167,27 @@ tr:hover td { background: #fafaff; }
 
 @media (max-width: 860px) {
   .app-shell { flex-direction: column; }
-  .sidebar { width: 100%; height: auto; position: static; border-right: none; border-bottom: 1px solid var(--border); padding: 12px; }
-  .nav { flex-direction: row; overflow-x: auto; gap: 6px; }
-  .nav-link { white-space: nowrap; }
-  .content { padding: 16px; }
+  .sidebar { display: none; }
+  .content { padding: 14px; padding-bottom: calc(70px + env(safe-area-inset-bottom, 0px)); }
   .grid-3, .grid-2 { grid-template-columns: 1fr; }
   .desktop-table { display: none; }
   .mobile-cards { display: block; }
+
+  .bottom-nav {
+    display: flex; position: fixed; left: 0; right: 0; bottom: 0; z-index: 30;
+    background: var(--surface); border-top: 1px solid var(--border);
+    padding: 6px 4px calc(6px + env(safe-area-inset-bottom, 0px));
+  }
+  .bottom-nav-link {
+    flex: 1; display: flex; flex-direction: column; align-items: center; gap: 2px;
+    padding: 6px 4px; min-height: 44px; justify-content: center;
+    color: var(--text-muted); text-decoration: none; font-size: 11px; border-radius: 8px;
+  }
+  .bottom-nav-link.active { color: var(--primary-dark); background: #f1f0ff; }
+  .bottom-nav-icon { font-size: 18px; line-height: 1; }
+
+  /* 터치 영역/가독성: 모바일에서 입력·버튼을 키운다(16px 미만이면 iOS가 확대해버림) */
+  input, select, textarea, button { font-size: 16px; }
+  button { min-height: 44px; padding: 10px 14px; }
+  .material-row button, .bottom-nav-link, .nav-link { min-height: 44px; }
 }

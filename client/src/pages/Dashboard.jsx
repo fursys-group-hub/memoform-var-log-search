@@ -1,4 +1,5 @@
 import { useEffect, useState } from 'react';
+import { Link } from 'react-router-dom';
 import { api } from '../api/client.js';
 import ResponsiveTable from '../components/ResponsiveTable.jsx';
 
@@ -22,6 +23,9 @@ export default function Dashboard() {
       <div className="page-header">
         <h1>대시보드</h1>
         <p>배합 변수와 품질 데이터를 한눈에 확인하세요.</p>
+      </div>
+      <div className="toolbar">
+        <Link to="/quick" className="btn-primary" style={{ textDecoration: 'none', display: 'inline-block' }}>+ 빠른 시편 기록</Link>
       </div>
       {error && <div className="error-text">{error}</div>}
       {data && (

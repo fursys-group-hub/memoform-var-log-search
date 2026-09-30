@@ -242,7 +242,7 @@ export default function Defects() {
                 <label>생산기록 연결 (선택 시 당시 레시피/생산조건을 참조합니다)</label>
                 <select value={editing.production_id} onChange={(e) => updateField('production_id', e.target.value)}>
                   <option value="">연결 안 함</option>
-                  {records.map((r) => <option key={r.id} value={r.id}>{r.production_date} · {r.product_type || ''} · {r.recipe_name || ''} · LOT {r.lot || ''}</option>)}
+                  {records.map((r) => <option key={r.id} value={r.id}>{r.production_date} · {r.product_type || ''} · {r.recipe_name || ''} · 시편 {r.specimen_no || r.lot || ''}</option>)}
                 </select>
               </div>
             </div>

@@ -57,12 +57,15 @@ CREATE TABLE IF NOT EXISTS production_records (
   recipe_name_snapshot TEXT,
   size TEXT,
   lot TEXT,
+  specimen_no TEXT,
+  baseline_confirmed INTEGER,
   worker TEXT,
   note TEXT,
   created_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ','now')),
   updated_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ','now'))
 );
 CREATE INDEX IF NOT EXISTS idx_production_date ON production_records(production_date);
+CREATE INDEX IF NOT EXISTS idx_production_specimen ON production_records(specimen_no);
 
 CREATE TABLE IF NOT EXISTS production_record_revisions (
   id INTEGER PRIMARY KEY AUTOINCREMENT,

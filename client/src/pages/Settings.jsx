@@ -231,7 +231,7 @@ function SimilarityPanel() {
     <div className="card">
       {error && <div className="error-text">{error}</div>}
       <p style={{ fontSize: 13, color: 'var(--text-muted)' }}>
-        숫자가 클수록 해당 조건이 비슷한 기록을 우선 표시합니다. 생산값이나 배합은 바뀌지 않습니다.<br />
+        숫자가 클수록 해당 조건이 비슷한 기록을 우선 표시합니다. 발포값이나 배합은 바뀌지 않습니다.<br />
         0으로 두면 이 조건은 순위 계산에서 제외합니다. 최소/최대값은 저장·검색 입력 검증에 사용됩니다.
       </p>
       <table>

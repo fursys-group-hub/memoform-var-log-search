@@ -95,7 +95,7 @@ export default function Quality() {
 
   const pickerRecords = useMemo(() => records
     .filter((r) => !pickerFilter.product_type || r.product_type === pickerFilter.product_type)
-    .filter((r) => !pickerFilter.lot || (r.lot || '').toLowerCase().includes(pickerFilter.lot.toLowerCase()))
+    .filter((r) => !pickerFilter.lot || `${r.specimen_no || ''} ${r.lot || ''}`.toLowerCase().includes(pickerFilter.lot.toLowerCase()))
     .filter((r) => !pickerFilter.from || r.production_date >= pickerFilter.from)
     .filter((r) => !pickerFilter.to || r.production_date <= pickerFilter.to)
     .slice(0, 100), [records, pickerFilter]);
@@ -115,7 +115,7 @@ export default function Quality() {
             <option value="">제품 전체</option>
             {productTypes.map((p) => <option key={p} value={p}>{p}</option>)}
           </select>
-          <input placeholder="LOT 검색" value={pickerFilter.lot} onChange={(e) => setPickerFilter((f) => ({ ...f, lot: e.target.value }))} />
+          <input placeholder="시편번호/LOT 검색" value={pickerFilter.lot} onChange={(e) => setPickerFilter((f) => ({ ...f, lot: e.target.value }))} />
           <div style={{ display: 'flex', gap: 6 }}>
             <input type="date" aria-label="시작일" value={pickerFilter.from} onChange={(e) => setPickerFilter((f) => ({ ...f, from: e.target.value }))} />
             <input type="date" aria-label="종료일" value={pickerFilter.to} onChange={(e) => setPickerFilter((f) => ({ ...f, to: e.target.value }))} />
@@ -126,7 +126,7 @@ export default function Quality() {
           <select id="q-production" value={productionId} onChange={(e) => selectProduction(e.target.value)}>
             <option value="">선택하세요</option>
             {pickerRecords.map((r) => (
-              <option key={r.id} value={r.id}>{r.production_date} · {r.product_type || ''} · {r.recipe_name || ''} · LOT {r.lot || ''}</option>
+              <option key={r.id} value={r.id}>{r.production_date} · {r.product_type || ''} · {r.recipe_name || ''} · 시편 {r.specimen_no || r.lot || ''}</option>
             ))}
           </select>
         </div>
@@ -143,7 +143,7 @@ export default function Quality() {
       {productionId && !loading && (
         <div className="card">
           {currentRecord && <p style={{ marginTop: 0, color: 'var(--text-muted)', fontSize: 13 }}>
-            {currentRecord.production_date} / {currentRecord.recipe_name || '-'} / {currentRecord.size || '-'} / LOT {currentRecord.lot || '-'}
+            {currentRecord.production_date} / {currentRecord.recipe_name || '-'} / 시편 {currentRecord.specimen_no || currentRecord.lot || '-'}
           </p>}
           <div className="grid grid-2">
             <div className="field">

@@ -6,15 +6,26 @@ import Quality from './pages/Quality.jsx';
 import Search from './pages/Search.jsx';
 import Defects from './pages/Defects.jsx';
 import Settings from './pages/Settings.jsx';
+import QuickEntry from './pages/QuickEntry.jsx';
+import RecordHub from './pages/RecordHub.jsx';
+import More from './pages/More.jsx';
 
-const NAV_ITEMS = [
+const SIDEBAR_NAV = [
   { to: '/', label: '대시보드', end: true },
-  { to: '/recipes', label: '레시피' },
-  { to: '/production', label: '생산기록' },
+  { to: '/quick', label: '빠른 기록' },
+  { to: '/production', label: '생산기록(상세)' },
   { to: '/quality', label: '품질검사' },
   { to: '/search', label: '유사검색' },
   { to: '/defects', label: '불량 대응' },
+  { to: '/recipes', label: '레시피' },
   { to: '/settings', label: '설정' },
+];
+
+const BOTTOM_NAV = [
+  { to: '/', label: '홈', end: true, icon: '🏠' },
+  { to: '/record', label: '기록', icon: '📝' },
+  { to: '/search', label: '검색', icon: '🔍' },
+  { to: '/more', label: '더보기', icon: '⋯' },
 ];
 
 export default function App() {
@@ -29,7 +40,7 @@ export default function App() {
           </div>
         </div>
         <nav className="nav">
-          {NAV_ITEMS.map((item) => (
+          {SIDEBAR_NAV.map((item) => (
             <NavLink key={item.to} to={item.to} end={item.end} className={({ isActive }) => `nav-link${isActive ? ' active' : ''}`}>
               {item.label}
             </NavLink>
@@ -45,8 +56,19 @@ export default function App() {
           <Route path="/search" element={<Search />} />
           <Route path="/defects" element={<Defects />} />
           <Route path="/settings" element={<Settings />} />
+          <Route path="/quick" element={<QuickEntry />} />
+          <Route path="/record" element={<RecordHub />} />
+          <Route path="/more" element={<More />} />
         </Routes>
       </main>
+      <nav className="bottom-nav">
+        {BOTTOM_NAV.map((item) => (
+          <NavLink key={item.to} to={item.to} end={item.end} className={({ isActive }) => `bottom-nav-link${isActive ? ' active' : ''}`}>
+            <span className="bottom-nav-icon" aria-hidden="true">{item.icon}</span>
+            <span>{item.label}</span>
+          </NavLink>
+        ))}
+      </nav>
     </div>
   );
 }

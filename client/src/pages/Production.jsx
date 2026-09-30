@@ -5,14 +5,11 @@ import ResponsiveTable from '../components/ResponsiveTable.jsx';
 import ConfirmDialog from '../components/ConfirmDialog.jsx';
 import { isDirty } from '../lib/dirty.js';
 import { sumByUnit, validateAmount } from '../lib/units.js';
+import { ROLE_SUGGESTIONS, polyolMdiMismatch } from '../lib/foam.js';
 import { validateNumber } from '../../../shared/validation.js';
 
-const ROLE_SUGGESTIONS = ['Base Polyol', 'Polyol', 'MDI', '첨가제', '촉매', '기타'];
-const POLYOL_ROLES = ['Base Polyol', 'Polyol'];
-const MDI_ROLES = ['MDI'];
-const MISMATCH_TOLERANCE = 0.01;
 const emptyRow = () => ({ material_id: '', name: '', amount: '', unit: '', role: '' });
-const emptyForm = { production_date: new Date().toISOString().slice(0, 10), product_type: '', recipe_id: '', size: '', lot: '', worker: '', note: '', variables: {}, materials: [emptyRow()] };
+const emptyForm = { production_date: new Date().toISOString().slice(0, 10), product_type: '', recipe_id: '', size: '', lot: '', specimen_no: '', worker: '', note: '', variables: {}, materials: [emptyRow()] };
 
 function toFormMaterials(list) {
   return (list || []).map((m) => ({ material_id: m.material_id, name: m.material_name, amount: m.amount, unit: m.unit || '', role: m.role || '' }));
@@ -30,7 +27,8 @@ export default function Production() {
   const [error, setError] = useState('');
   const [saving, setSaving] = useState(false);
   const [loadingEdit, setLoadingEdit] = useState(false);
-  const [filters, setFilters] = useState({ from: '', to: '', product_type: '' });
+  const [filters, setFilters] = useState({ from: '', to: '', product_type: '', q: '' });
+  const [period, setPeriod] = useState('');
   const [confirmClose, setConfirmClose] = useState(false);
   const [confirmReplaceMaterials, setConfirmReplaceMaterials] = useState(false);
   const [justSaved, setJustSaved] = useState(null); // 저장 직후 재사용할 기본정보
@@ -44,7 +42,18 @@ export default function Production() {
     if (filters.from) params.set('from', filters.from);
     if (filters.to) params.set('to', filters.to);
     if (filters.product_type) params.set('product_type', filters.product_type);
+    if (filters.q) params.set('q', filters.q);
     api.get(`/production?${params.toString()}`).then(setRecords).catch((e) => setError(e.message));
+  }
+
+  function applyPeriod(p) {
+    setPeriod(p);
+    if (p === '') { setFilters((f) => ({ ...f, from: '', to: '' })); return; }
+    const toStr = new Date().toISOString().slice(0, 10);
+    let fromStr = toStr;
+    if (p === '7d') { const d = new Date(); d.setDate(d.getDate() - 7); fromStr = d.toISOString().slice(0, 10); }
+    if (p === '30d') { const d = new Date(); d.setDate(d.getDate() - 30); fromStr = d.toISOString().slice(0, 10); }
+    setFilters((f) => ({ ...f, from: fromStr, to: toStr }));
   }
 
   useEffect(() => { load(); }, [filters]);
@@ -132,6 +141,7 @@ export default function Production() {
       recipe_id: detail.recipe_id || '',
       size: detail.size || '',
       lot: detail.lot || '',
+      specimen_no: detail.specimen_no || '',
       worker: detail.worker || '',
       note: detail.note || '',
       variables,
@@ -211,30 +221,11 @@ export default function Production() {
     return errs;
   }, [editing, varDefs]);
 
-  // 역할이 명시적으로 'Polyol'/'Base Polyol' 또는 'MDI'로 지정된 원료 행만 합산한다. 원료명으로 역할을 추정하지 않는다.
-  function sumByRole(roles) {
-    if (!editing) return null;
-    const rows = editing.materials.filter((m) => roles.includes(m.role) && m.amount !== '' && !Number.isNaN(Number(m.amount)));
-    if (rows.length === 0) return null;
-    return rows.reduce((s, m) => s + Number(m.amount), 0);
-  }
-  const polyolFromRoles = useMemo(() => sumByRole(POLYOL_ROLES), [editing]);
-  const mdiFromRoles = useMemo(() => sumByRole(MDI_ROLES), [editing]);
-
-  const polyolManual = editing?.variables.polyol_kg !== '' && editing?.variables.polyol_kg != null ? Number(editing.variables.polyol_kg) : null;
-  const mdiManual = editing?.variables.mdi_kg !== '' && editing?.variables.mdi_kg != null ? Number(editing.variables.mdi_kg) : null;
-  const polyolMismatch = polyolFromRoles != null && polyolManual != null && Math.abs(polyolFromRoles - polyolManual) > MISMATCH_TOLERANCE;
-  const mdiMismatch = mdiFromRoles != null && mdiManual != null && Math.abs(mdiFromRoles - mdiManual) > MISMATCH_TOLERANCE;
-  const hasMismatch = polyolMismatch || mdiMismatch;
+  const { polyolFromRoles, mdiFromRoles, polyolManual, mdiManual, polyolMismatch, mdiMismatch, hasMismatch, liquidRatioDisplay } = useMemo(
+    () => polyolMdiMismatch(editing?.materials, editing?.variables),
+    [editing]
+  );
   const mismatchReason = editing?.variables.material_variable_mismatch_note || '';
-
-  // 액비 = Polyol 합계 / MDI 합계 (원료 행 기준, 없으면 수동 입력값 사용). 분모 0은 계산 불가로 표시.
-  const liquidRatioPolyol = polyolFromRoles ?? polyolManual;
-  const liquidRatioMdi = mdiFromRoles ?? mdiManual;
-  let liquidRatioDisplay = '계산 불가 (Polyol/MDI 값 없음)';
-  if (liquidRatioPolyol != null && liquidRatioMdi != null) {
-    liquidRatioDisplay = liquidRatioMdi === 0 ? '계산 불가 (MDI가 0)' : `${liquidRatioPolyol} : ${liquidRatioMdi} = ${(liquidRatioPolyol / liquidRatioMdi).toFixed(3)}`;
-  }
 
   function focusFirstError() {
     requestAnimationFrame(() => {
@@ -300,9 +291,9 @@ export default function Production() {
     { key: 'production_date', label: '생산일' },
     { key: 'product_type', label: '제품구분' },
     { key: 'recipe_name', label: '레시피' },
-    { key: 'size', label: '사이즈' },
-    { key: 'lot', label: 'LOT' },
-    { key: 'worker', label: '작업자' },
+    { key: 'specimen_no', label: '시편번호', render: (r) => r.specimen_no || (r.lot ? `LOT ${r.lot}` : '-') },
+    { key: 'size', label: '사이즈(과거)' },
+    { key: 'worker', label: '기록자' },
     { key: 'actions', label: '', render: (r) => (
       <span style={{ display: 'flex', gap: 6 }}>
         <button className="btn-ghost" onClick={(e) => { e.stopPropagation(); navigate(`/quality?production_id=${r.id}`); }}>품질검사</button>
@@ -320,12 +311,18 @@ export default function Production() {
       </div>
       {error && <div className="error-text">{error}</div>}
       <div className="toolbar">
-        <input type="date" aria-label="시작일" value={filters.from} onChange={(e) => setFilters((f) => ({ ...f, from: e.target.value }))} />
+        <input type="date" aria-label="시작일" value={filters.from} onChange={(e) => { setPeriod(''); setFilters((f) => ({ ...f, from: e.target.value })); }} />
         <span style={{ fontSize: 12, color: 'var(--text-muted)' }}>~</span>
-        <input type="date" aria-label="종료일" value={filters.to} onChange={(e) => setFilters((f) => ({ ...f, to: e.target.value }))} />
+        <input type="date" aria-label="종료일" value={filters.to} onChange={(e) => { setPeriod(''); setFilters((f) => ({ ...f, to: e.target.value })); }} />
         <input placeholder="제품구분" value={filters.product_type} onChange={(e) => setFilters((f) => ({ ...f, product_type: e.target.value }))} />
+        <input placeholder="시편번호/LOT" value={filters.q} onChange={(e) => setFilters((f) => ({ ...f, q: e.target.value }))} />
         <span className="spacer" />
         <button className="btn-primary" onClick={() => openNew()}>+ 생산기록 등록</button>
+      </div>
+      <div className="chip-row">
+        {[['', '전체'], ['today', '오늘'], ['7d', '최근 7일'], ['30d', '최근 30일']].map(([val, label]) => (
+          <span key={val} className={`chip${period === val ? ' active' : ''}`} onClick={() => applyPeriod(val)}>{label}</span>
+        ))}
       </div>
       <div className="card">
         <ResponsiveTable
@@ -360,7 +357,7 @@ export default function Production() {
                   <select defaultValue="" onChange={(e) => copyFrom(e.target.value)}>
                     <option value="">선택 안 함</option>
                     {filteredCopyRecords.map((r) => (
-                      <option key={r.id} value={r.id}>{r.production_date} · {r.product_type || ''} · {r.recipe_name || ''} · {r.lot || ''}</option>
+                      <option key={r.id} value={r.id}>{r.production_date} · {r.product_type || ''} · {r.recipe_name || ''} · 시편 {r.specimen_no || r.lot || ''}</option>
                     ))}
                   </select>
                   <p className="hint-text">복사됨: 제품구분·레시피·사이즈·원료구성·생산변수. 복사 안 됨: 생산일·LOT·작업자(직접 입력).</p>
@@ -393,11 +390,15 @@ export default function Production() {
                 <datalist id="pd-size-options">{recentSizes.map((s) => <option key={s} value={s} />)}</datalist>
               </div>
               <div className="field">
-                <label htmlFor="pd-lot">LOT</label>
+                <label htmlFor="pd-lot">LOT (실제 생산 LOT)</label>
                 <input id="pd-lot" value={editing.lot} onChange={(e) => updateField('lot', e.target.value)} />
               </div>
               <div className="field">
-                <label htmlFor="pd-worker">작업자</label>
+                <label htmlFor="pd-specimen">시편번호</label>
+                <input id="pd-specimen" value={editing.specimen_no} onChange={(e) => updateField('specimen_no', e.target.value)} />
+              </div>
+              <div className="field">
+                <label htmlFor="pd-worker">기록자</label>
                 <input id="pd-worker" list="pd-worker-options" value={editing.worker} onChange={(e) => updateField('worker', e.target.value)} />
                 <datalist id="pd-worker-options">{recentWorkers.map((w) => <option key={w} value={w} />)}</datalist>
               </div>
