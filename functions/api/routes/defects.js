@@ -20,7 +20,7 @@ app.get('/variable-keys', async (c) => {
 });
 
 app.get('/', async (c) => {
-  const { product_type, from, to, defect_type_id, status, material, variable_key, variable_value, q } = c.req.query();
+  const { product_type, from, to, defect_type_id, status, material, variable_key, value_scope, variable_value, q } = c.req.query();
   const conditions = [];
   const params = [];
   if (product_type) { conditions.push('d.product_type = ?'); params.push(product_type); }
@@ -43,15 +43,31 @@ app.get('/', async (c) => {
     );
     params.push(`%${material}%`, `%${material}%`);
   }
+  // value_scope: 어느 값을 검색할지 명확히 구분한다.
+  //  - production: 생산조건(production_variables)에 기록된 값
+  //  - change_before / change_after: 불량 대응에서 변경한 변수의 전/후 값
+  // variable_value가 있으면 반드시 그 scope 안에서 값까지 일치해야 하며, 다른 scope는 검색하지 않는다.
   if (variable_key) {
-    conditions.push(
-      `(d.id IN (SELECT defect_id FROM defect_variable_changes WHERE variable_key = ?)
-        OR d.production_id IN (SELECT production_id FROM production_variables WHERE variable_key = ?${
-          variable_value ? ' AND (value_number = ? OR value_text = ?)' : ''
-        }))`
-    );
-    params.push(variable_key, variable_key);
-    if (variable_value) params.push(Number(variable_value), variable_value);
+    const scope = value_scope === 'change_before' || value_scope === 'change_after' ? value_scope : 'production';
+    const hasValue = variable_value !== undefined && variable_value !== '';
+    if (scope === 'production') {
+      let sub = 'SELECT production_id FROM production_variables WHERE variable_key = ?';
+      const p = [variable_key];
+      if (hasValue) {
+        const num = Number(variable_value);
+        if (!Number.isNaN(num)) { sub += ' AND (value_number = ? OR value_text = ?)'; p.push(num, variable_value); }
+        else { sub += ' AND value_text = ?'; p.push(variable_value); }
+      }
+      conditions.push(`d.production_id IN (${sub})`);
+      params.push(...p);
+    } else {
+      const col = scope === 'change_before' ? 'before_value' : 'after_value';
+      let sub = 'SELECT defect_id FROM defect_variable_changes WHERE variable_key = ?';
+      const p = [variable_key];
+      if (hasValue) { sub += ` AND ${col} = ?`; p.push(String(variable_value)); }
+      conditions.push(`d.id IN (${sub})`);
+      params.push(...p);
+    }
   }
   const where = conditions.length ? `WHERE ${conditions.join(' AND ')}` : '';
 

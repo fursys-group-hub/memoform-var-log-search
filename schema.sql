@@ -91,7 +91,9 @@ CREATE TABLE IF NOT EXISTS quality_items (
   unit TEXT,
   data_type TEXT NOT NULL DEFAULT 'number',
   sort_order INTEGER NOT NULL DEFAULT 0,
-  is_active INTEGER NOT NULL DEFAULT 1
+  is_active INTEGER NOT NULL DEFAULT 1,
+  min_value REAL,
+  max_value REAL
 );
 
 CREATE TABLE IF NOT EXISTS quality_results (
@@ -115,32 +117,36 @@ CREATE TABLE IF NOT EXISTS similarity_settings (
   unit TEXT,
   weight REAL NOT NULL DEFAULT 1,
   is_enabled INTEGER NOT NULL DEFAULT 1,
-  sort_order INTEGER NOT NULL DEFAULT 0
+  sort_order INTEGER NOT NULL DEFAULT 0,
+  min_value REAL,
+  max_value REAL
 );
 
 -- 초기 시드: 품질항목/변수카탈로그 이름만 (실제 수치 데이터 없음)
-INSERT OR IGNORE INTO quality_items (key, label, unit, data_type, sort_order) VALUES
-  ('density', '밀도', 'kg/m3', 'number', 1),
-  ('hardness', '경도', NULL, 'number', 2),
-  ('sag_factor', 'Sag Factor', NULL, 'number', 3),
-  ('tensile', '인장', NULL, 'number', 4),
-  ('tear', '인열', NULL, 'number', 5),
-  ('elongation', '연신율', '%', 'number', 6),
-  ('appearance', '외관', NULL, 'text', 7),
-  ('shrinkage', '수축', NULL, 'text', 8),
-  ('bubble', '기포', NULL, 'text', 9),
-  ('tearing', '찢어짐', NULL, 'text', 10),
-  ('foreign_matter', '이물질', NULL, 'text', 11),
-  ('pass_fail', '합불판정', NULL, 'pass_fail', 12);
+INSERT OR IGNORE INTO quality_items (key, label, unit, data_type, sort_order, min_value, max_value) VALUES
+  ('density', '밀도', 'kg/m3', 'number', 1, 0, NULL),
+  ('hardness', '경도', NULL, 'number', 2, 0, NULL),
+  ('sag_factor', 'Sag Factor', NULL, 'number', 3, 0, 20),
+  ('tensile', '인장', NULL, 'number', 4, 0, NULL),
+  ('tear', '인열', NULL, 'number', 5, 0, NULL),
+  ('elongation', '연신율', '%', 'number', 6, 0, NULL),
+  ('appearance', '외관', NULL, 'text', 7, NULL, NULL),
+  ('shrinkage', '수축', NULL, 'text', 8, NULL, NULL),
+  ('bubble', '기포', NULL, 'text', 9, NULL, NULL),
+  ('tearing', '찢어짐', NULL, 'text', 10, NULL, NULL),
+  ('foreign_matter', '이물질', NULL, 'text', 11, NULL, NULL),
+  ('pass_fail', '합불판정', NULL, 'pass_fail', 12, NULL, NULL);
 
-INSERT OR IGNORE INTO similarity_settings (variable_key, label, unit, weight, sort_order) VALUES
-  ('polyol_kg', 'Polyol', 'kg', 1, 1),
-  ('mdi_kg', 'MDI', 'kg', 1, 2),
-  ('liquid_ratio', '액비', NULL, 1, 3),
-  ('material_temp_c', '원료온도', 'C', 1, 4),
-  ('room_temp_c', '실내온도', 'C', 1, 5),
-  ('humidity_pct', '습도', '%', 1, 6),
-  ('rise_height_mm', '발포높이', 'mm', 1, 7);
+INSERT OR IGNORE INTO similarity_settings (variable_key, label, unit, weight, sort_order, min_value, max_value) VALUES
+  ('polyol_kg', 'Polyol', 'kg', 1, 1, 0, NULL),
+  ('mdi_kg', 'MDI', 'kg', 1, 2, 0, NULL),
+  ('liquid_ratio', '액비', NULL, 1, 3, 0, NULL),
+  ('material_temp_c', '원료온도', 'C', 1, 4, -50, 150),
+  ('room_temp_c', '실내온도', 'C', 1, 5, -50, 150),
+  ('humidity_pct', '습도', '%', 1, 6, 0, 100),
+  ('rise_height_mm', '발포높이', 'mm', 1, 7, 0, NULL),
+  ('mdi_temp_c', 'MDI온도', 'C', 1, 9, -50, 150),
+  ('pol_temp_c', 'POL온도', 'C', 1, 10, -50, 150);
 
 CREATE TABLE IF NOT EXISTS defect_types (
   id INTEGER PRIMARY KEY AUTOINCREMENT,

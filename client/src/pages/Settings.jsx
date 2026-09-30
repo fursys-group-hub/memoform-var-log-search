@@ -1,5 +1,6 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { api } from '../api/client.js';
+import { validateField, validateNumber } from '../../../shared/validation.js';
 
 const TABS = [
   { key: 'materials', label: '원료 관리' },
@@ -89,7 +90,7 @@ function MaterialsPanel() {
 
 function QualityItemsPanel() {
   const [list, setList] = useState([]);
-  const [form, setForm] = useState({ key: '', label: '', unit: '', data_type: 'number' });
+  const [form, setForm] = useState({ key: '', label: '', unit: '', data_type: 'number', min_value: '', max_value: '' });
   const [error, setError] = useState('');
 
   function load() { api.get('/settings/quality-items').then(setList).catch((e) => setError(e.message)); }
@@ -97,16 +98,25 @@ function QualityItemsPanel() {
 
   async function add() {
     if (!form.key.trim() || !form.label.trim()) return;
+    const err = validateNumber(form.min_value, { label: '최소값' }) || validateNumber(form.max_value, { label: '최대값' });
+    if (err) { setError(err); return; }
     try {
-      await api.post('/settings/quality-items', form);
-      setForm({ key: '', label: '', unit: '', data_type: 'number' });
+      await api.post('/settings/quality-items', { ...form, min_value: form.min_value === '' ? null : Number(form.min_value), max_value: form.max_value === '' ? null : Number(form.max_value) });
+      setForm({ key: '', label: '', unit: '', data_type: 'number', min_value: '', max_value: '' });
+      setError('');
       load();
     } catch (e) { setError(e.message); }
   }
 
-  async function toggleActive(item) {
-    await api.put(`/settings/quality-items/${item.id}`, { label: item.label, unit: item.unit, data_type: item.data_type, is_active: item.is_active ? 0 : 1 });
-    load();
+  async function updateRow(item, patch) {
+    const next = { ...item, ...patch };
+    const err = validateNumber(next.min_value, { label: '최소값' }) || validateNumber(next.max_value, { label: '최대값' });
+    if (err) { setError(err); return; }
+    try {
+      await api.put(`/settings/quality-items/${item.id}`, { label: next.label, unit: next.unit, data_type: next.data_type, is_active: next.is_active, min_value: next.min_value === '' ? null : Number(next.min_value), max_value: next.max_value === '' ? null : Number(next.max_value) });
+      setError('');
+      load();
+    } catch (e) { setError(e.message); }
   }
 
   return (
@@ -116,25 +126,29 @@ function QualityItemsPanel() {
         <div className="field"><label>키 (영문)</label><input value={form.key} onChange={(e) => setForm((f) => ({ ...f, key: e.target.value }))} /></div>
         <div className="field"><label>항목명</label><input value={form.label} onChange={(e) => setForm((f) => ({ ...f, label: e.target.value }))} /></div>
         <div className="field"><label>단위</label><input value={form.unit} onChange={(e) => setForm((f) => ({ ...f, unit: e.target.value }))} /></div>
-      </div>
-      <div className="field" style={{ maxWidth: 200 }}>
-        <label>유형</label>
-        <select value={form.data_type} onChange={(e) => setForm((f) => ({ ...f, data_type: e.target.value }))}>
-          <option value="number">숫자</option>
-          <option value="text">텍스트</option>
-          <option value="pass_fail">합불</option>
-        </select>
+        <div className="field"><label>최소값</label><input type="number" step="any" value={form.min_value} onChange={(e) => setForm((f) => ({ ...f, min_value: e.target.value }))} /></div>
+        <div className="field"><label>최대값</label><input type="number" step="any" value={form.max_value} onChange={(e) => setForm((f) => ({ ...f, max_value: e.target.value }))} /></div>
+        <div className="field">
+          <label>유형</label>
+          <select value={form.data_type} onChange={(e) => setForm((f) => ({ ...f, data_type: e.target.value }))}>
+            <option value="number">숫자</option>
+            <option value="text">텍스트</option>
+            <option value="pass_fail">합불</option>
+          </select>
+        </div>
       </div>
       <button className="btn-primary" onClick={add}>추가</button>
 
       <table style={{ marginTop: 16 }}>
-        <thead><tr><th>항목명</th><th>단위</th><th>유형</th><th>상태</th><th></th></tr></thead>
+        <thead><tr><th>항목명</th><th>단위</th><th>유형</th><th>최소값</th><th>최대값</th><th>상태</th><th></th></tr></thead>
         <tbody>
           {list.map((i) => (
             <tr key={i.id}>
               <td>{i.label}</td><td>{i.unit}</td><td>{i.data_type}</td>
+              <td style={{ width: 90 }}>{i.data_type === 'number' ? <input type="number" step="any" defaultValue={i.min_value ?? ''} onBlur={(e) => updateRow(i, { min_value: e.target.value })} /> : ''}</td>
+              <td style={{ width: 90 }}>{i.data_type === 'number' ? <input type="number" step="any" defaultValue={i.max_value ?? ''} onBlur={(e) => updateRow(i, { max_value: e.target.value })} /> : ''}</td>
               <td><span className={`badge ${i.is_active ? 'badge-ok' : ''}`}>{i.is_active ? '사용' : '중지'}</span></td>
-              <td><button className="btn-ghost" onClick={() => toggleActive(i)}>{i.is_active ? '중지' : '재사용'}</button></td>
+              <td><button className="btn-ghost" onClick={() => updateRow(i, { is_active: i.is_active ? 0 : 1 })}>{i.is_active ? '중지' : '재사용'}</button></td>
             </tr>
           ))}
         </tbody>
@@ -143,25 +157,69 @@ function QualityItemsPanel() {
   );
 }
 
+const ROW_STATUS_LABEL = { saving: '저장 중…', saved: '저장됨', error: '저장 실패' };
+
 function SimilarityPanel() {
   const [list, setList] = useState([]);
-  const [form, setForm] = useState({ variable_key: '', label: '', unit: '', weight: 1 });
+  const [localWeight, setLocalWeight] = useState({}); // id -> 입력 중인 문자열 값 (디바운스 저장 전)
+  const [rowStatus, setRowStatus] = useState({}); // id -> 'saving' | 'saved' | 'error'
+  const [rowError, setRowError] = useState({});
+  const [form, setForm] = useState({ variable_key: '', label: '', unit: '', weight: 1, min_value: '', max_value: '' });
   const [error, setError] = useState('');
+  const pendingRef = useRef({}); // id -> 최신 입력값(디바운스 타이머가 읽음)
+  const timerRef = useRef({});
 
   function load() { api.get('/settings/similarity').then(setList).catch((e) => setError(e.message)); }
   useEffect(load, []);
 
+  // 디바운스: 같은 행에서 빠르게 값을 바꿔도 마지막 값만 한 번 저장 요청으로 보낸다 -> 이전 요청이 최신값을 덮어쓰는 경쟁을 원천 차단.
+  async function commitWeight(row, id) {
+    const value = pendingRef.current[id];
+    const err = validateField('similarity_settings.weight', value);
+    if (err) { setRowStatus((s) => ({ ...s, [id]: 'error' })); setRowError((s) => ({ ...s, [id]: err })); return; }
+    setRowStatus((s) => ({ ...s, [id]: 'saving' }));
+    try {
+      await api.put(`/settings/similarity/${id}`, { label: row.label, unit: row.unit, weight: Number(value), is_enabled: row.is_enabled, min_value: row.min_value, max_value: row.max_value });
+      setRowStatus((s) => ({ ...s, [id]: 'saved' }));
+      setRowError((s) => ({ ...s, [id]: '' }));
+      load();
+    } catch (e) {
+      setRowStatus((s) => ({ ...s, [id]: 'error' }));
+      setRowError((s) => ({ ...s, [id]: e.message }));
+    }
+  }
+
+  function onWeightChange(row, value) {
+    setLocalWeight((w) => ({ ...w, [row.id]: value }));
+    pendingRef.current[row.id] = value;
+    clearTimeout(timerRef.current[row.id]);
+    timerRef.current[row.id] = setTimeout(() => commitWeight(row, row.id), 500);
+  }
+
   async function updateRow(row, patch) {
     const next = { ...row, ...patch };
-    await api.put(`/settings/similarity/${row.id}`, { label: next.label, unit: next.unit, weight: Number(next.weight), is_enabled: next.is_enabled });
-    load();
+    const err = validateNumber(next.min_value, { label: '최소값' }) || validateNumber(next.max_value, { label: '최대값' });
+    if (err) { setRowStatus((s) => ({ ...s, [row.id]: 'error' })); setRowError((s) => ({ ...s, [row.id]: err })); return; }
+    setRowStatus((s) => ({ ...s, [row.id]: 'saving' }));
+    try {
+      await api.put(`/settings/similarity/${row.id}`, { label: next.label, unit: next.unit, weight: Number(next.weight), is_enabled: next.is_enabled, min_value: next.min_value === '' ? null : Number(next.min_value), max_value: next.max_value === '' ? null : Number(next.max_value) });
+      setRowStatus((s) => ({ ...s, [row.id]: 'saved' }));
+      setRowError((s) => ({ ...s, [row.id]: '' }));
+      load();
+    } catch (e) {
+      setRowStatus((s) => ({ ...s, [row.id]: 'error' }));
+      setRowError((s) => ({ ...s, [row.id]: e.message }));
+    }
   }
 
   async function add() {
     if (!form.variable_key.trim() || !form.label.trim()) return;
+    const err = validateField('similarity_settings.weight', form.weight) || validateNumber(form.min_value, { label: '최소값' }) || validateNumber(form.max_value, { label: '최대값' });
+    if (err) { setError(err); return; }
     try {
-      await api.post('/settings/similarity', { ...form, weight: Number(form.weight) });
-      setForm({ variable_key: '', label: '', unit: '', weight: 1 });
+      await api.post('/settings/similarity', { ...form, weight: Number(form.weight), min_value: form.min_value === '' ? null : Number(form.min_value), max_value: form.max_value === '' ? null : Number(form.max_value) });
+      setForm({ variable_key: '', label: '', unit: '', weight: 1, min_value: '', max_value: '' });
+      setError('');
       load();
     } catch (e) { setError(e.message); }
   }
@@ -169,16 +227,23 @@ function SimilarityPanel() {
   return (
     <div className="card">
       {error && <div className="error-text">{error}</div>}
-      <p style={{ fontSize: 13, color: 'var(--text-muted)' }}>가중치가 높을수록 유사검색 점수에서 해당 변수의 영향이 커집니다.</p>
+      <p style={{ fontSize: 13, color: 'var(--text-muted)' }}>가중치가 높을수록 유사검색 점수에서 해당 변수의 영향이 커집니다. 최소/최대값은 저장·검색 입력 검증에 사용됩니다.</p>
       <table>
-        <thead><tr><th>변수명</th><th>단위</th><th>가중치</th><th>사용</th></tr></thead>
+        <thead><tr><th>변수명</th><th>단위</th><th>가중치(≥0)</th><th>최소값</th><th>최대값</th><th>사용</th><th>상태</th></tr></thead>
         <tbody>
           {list.map((s) => (
             <tr key={s.id}>
               <td>{s.label}</td>
               <td>{s.unit}</td>
-              <td style={{ width: 100 }}><input type="number" step="0.1" defaultValue={s.weight} onBlur={(e) => updateRow(s, { weight: e.target.value })} /></td>
+              <td style={{ width: 90 }}>
+                <input type="number" step="0.1" value={localWeight[s.id] ?? s.weight} onChange={(e) => onWeightChange(s, e.target.value)} />
+              </td>
+              <td style={{ width: 90 }}><input type="number" step="any" defaultValue={s.min_value ?? ''} onBlur={(e) => updateRow(s, { min_value: e.target.value })} /></td>
+              <td style={{ width: 90 }}><input type="number" step="any" defaultValue={s.max_value ?? ''} onBlur={(e) => updateRow(s, { max_value: e.target.value })} /></td>
               <td><input type="checkbox" checked={!!s.is_enabled} onChange={(e) => updateRow(s, { is_enabled: e.target.checked })} /></td>
+              <td style={{ fontSize: 12, color: rowStatus[s.id] === 'error' ? 'var(--danger)' : 'var(--text-muted)' }}>
+                {rowStatus[s.id] ? (rowStatus[s.id] === 'error' ? rowError[s.id] || ROW_STATUS_LABEL.error : ROW_STATUS_LABEL[rowStatus[s.id]]) : ''}
+              </td>
             </tr>
           ))}
         </tbody>
@@ -189,6 +254,8 @@ function SimilarityPanel() {
         <div className="field"><label>키 (영문)</label><input value={form.variable_key} onChange={(e) => setForm((f) => ({ ...f, variable_key: e.target.value }))} /></div>
         <div className="field"><label>변수명</label><input value={form.label} onChange={(e) => setForm((f) => ({ ...f, label: e.target.value }))} /></div>
         <div className="field"><label>단위</label><input value={form.unit} onChange={(e) => setForm((f) => ({ ...f, unit: e.target.value }))} /></div>
+        <div className="field"><label>최소값</label><input type="number" step="any" value={form.min_value} onChange={(e) => setForm((f) => ({ ...f, min_value: e.target.value }))} /></div>
+        <div className="field"><label>최대값</label><input type="number" step="any" value={form.max_value} onChange={(e) => setForm((f) => ({ ...f, max_value: e.target.value }))} /></div>
       </div>
       <button className="btn-primary" onClick={add}>추가</button>
     </div>

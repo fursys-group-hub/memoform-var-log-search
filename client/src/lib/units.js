@@ -1,3 +1,5 @@
+import { validateNumber } from '../../../shared/validation.js';
+
 // 환산 가능한 단위(질량/부피)는 기준 단위로 합산하고, 그 외 단위는 문자열별로 별도 합계.
 const MASS = { g: 0.001, kg: 1, t: 1000 };
 const VOLUME = { ml: 0.001, l: 1, L: 1 };
@@ -39,9 +41,5 @@ function round(n) {
 }
 
 export function validateAmount(amount) {
-  if (amount === '' || amount === null || amount === undefined) return null;
-  const n = Number(amount);
-  if (Number.isNaN(n)) return '숫자를 입력하세요.';
-  if (n < 0) return '0 이상이어야 합니다.';
-  return null;
+  return validateNumber(amount, { min: 0, label: '투입량' });
 }

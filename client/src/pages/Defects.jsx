@@ -23,7 +23,7 @@ export default function Defects() {
   const [varKeys, setVarKeys] = useState([]);
   const [records, setRecords] = useState([]);
   const [results, setResults] = useState([]);
-  const [filters, setFilters] = useState({ product_type: '', from: '', to: '', defect_type_id: '', status: '', material: '', variable_key: '', variable_value: '', q: '' });
+  const [filters, setFilters] = useState({ product_type: '', from: '', to: '', defect_type_id: '', status: '', material: '', variable_key: '', value_scope: 'production', variable_value: '', q: '' });
   const [editing, setEditing] = useState(null);
   const [detail, setDetail] = useState(null);
   const [newTypeLabel, setNewTypeLabel] = useState('');
@@ -172,12 +172,17 @@ export default function Defects() {
             </div>
           </div>
           <div className="field"><label>변수(직접 입력한 변경 변수 포함)</label>
-            <div style={{ display: 'flex', gap: 6 }}>
+            <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
               <input list="all-var-keys" placeholder="변수명" value={filters.variable_key} onChange={(e) => setFilters((f) => ({ ...f, variable_key: e.target.value }))} />
               <datalist id="all-var-keys">
                 {varKeys.map((k) => <option key={k} value={k}>{varLabelByKey[k] || k}</option>)}
               </datalist>
-              <input placeholder="값" value={filters.variable_value} onChange={(e) => setFilters((f) => ({ ...f, variable_value: e.target.value }))} />
+              <select value={filters.value_scope} onChange={(e) => setFilters((f) => ({ ...f, value_scope: e.target.value }))}>
+                <option value="production">생산조건 값</option>
+                <option value="change_before">대응 변경 전 값</option>
+                <option value="change_after">대응 변경 후 값</option>
+              </select>
+              <input placeholder="값(비우면 변수 존재 여부만)" value={filters.variable_value} onChange={(e) => setFilters((f) => ({ ...f, variable_value: e.target.value }))} />
             </div>
           </div>
           <div className="field"><label>조치/결과 검색</label><input value={filters.q} onChange={(e) => setFilters((f) => ({ ...f, q: e.target.value }))} /></div>

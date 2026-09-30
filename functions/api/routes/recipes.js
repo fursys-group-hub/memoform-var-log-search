@@ -1,5 +1,6 @@
 import { Hono } from 'hono';
-import { buildMaterialLineInserts } from '../../lib/materials.js';
+import { buildMaterialLineInserts, validateMaterialLines } from '../../lib/materials.js';
+import { validateField } from '../../../shared/validation.js';
 
 const app = new Hono();
 
@@ -37,7 +38,11 @@ app.get('/:id', async (c) => {
 
 function validateHeader(body) {
   if (!body.name || !String(body.name).trim()) return '레시피명을 입력하세요.';
-  return null;
+  return (
+    validateField('recipe.target_density', body.target_density) ||
+    validateField('recipe.target_hardness', body.target_hardness) ||
+    null
+  );
 }
 
 function buildMaterialInserts(db, recipeId, materials) {
@@ -46,7 +51,7 @@ function buildMaterialInserts(db, recipeId, materials) {
 
 app.post('/', async (c) => {
   const body = await c.req.json();
-  const error = validateHeader(body);
+  const error = validateHeader(body) || validateMaterialLines(body.materials);
   if (error) return c.json({ error }, 400);
   const { name, product_type = null, category = null, target_density = null, target_hardness = null, version_label = null, note = null, materials = [] } = body;
   const db = c.env.DB;
@@ -66,7 +71,7 @@ app.post('/', async (c) => {
 app.put('/:id', async (c) => {
   const id = c.req.param('id');
   const body = await c.req.json();
-  const error = validateHeader(body);
+  const error = validateHeader(body) || validateMaterialLines(body.materials);
   if (error) return c.json({ error }, 400);
   const { name, product_type = null, category = null, target_density = null, target_hardness = null, version_label = null, note = null, materials = [] } = body;
   const db = c.env.DB;

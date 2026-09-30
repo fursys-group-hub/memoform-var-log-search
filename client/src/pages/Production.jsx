@@ -1,10 +1,14 @@
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { api } from '../api/client.js';
 import ResponsiveTable from '../components/ResponsiveTable.jsx';
 import { sumByUnit, validateAmount } from '../lib/units.js';
+import { validateNumber } from '../../../shared/validation.js';
 
-const ROLE_SUGGESTIONS = ['Base Polyol', 'Polyol', '첨가제', '촉매', '기타'];
+const ROLE_SUGGESTIONS = ['Base Polyol', 'Polyol', 'MDI', '첨가제', '촉매', '기타'];
+const POLYOL_ROLES = ['Base Polyol', 'Polyol'];
+const MDI_ROLES = ['MDI'];
+const MISMATCH_TOLERANCE = 0.01;
 const emptyRow = () => ({ material_id: '', name: '', amount: '', unit: '', role: '' });
 const emptyForm = { production_date: new Date().toISOString().slice(0, 10), product_type: '', recipe_id: '', size: '', lot: '', worker: '', note: '', variables: {}, materials: [emptyRow()] };
 
@@ -22,7 +26,9 @@ export default function Production() {
   const [revisions, setRevisions] = useState(null);
   const [error, setError] = useState('');
   const [saving, setSaving] = useState(false);
+  const [loadingEdit, setLoadingEdit] = useState(false);
   const [filters, setFilters] = useState({ from: '', to: '', product_type: '' });
+  const editRequestRef = useRef(0);
 
   function load() {
     const params = new URLSearchParams();
@@ -45,7 +51,7 @@ export default function Production() {
     return map;
   }, [materials]);
 
-  function openNew() { setEditing({ ...emptyForm, materials: [emptyRow()] }); }
+  function openNew() { editRequestRef.current += 1; setEditing({ ...emptyForm, materials: [emptyRow()] }); setLoadingEdit(false); }
 
   async function copyFrom(id) {
     if (!id) return;
@@ -69,7 +75,11 @@ export default function Production() {
   }
 
   async function openEdit(row) {
+    const requestId = ++editRequestRef.current;
+    setLoadingEdit(true);
+    setEditing(null);
     const detail = await api.get(`/production/${row.id}`);
+    if (requestId !== editRequestRef.current) return; // 더 최신 선택이 이미 진행 중이면 이 응답은 버린다
     const variables = {};
     for (const v of detail.variables) variables[v.variable_key] = v.value_number ?? v.value_text ?? '';
     setEditing({
@@ -84,6 +94,7 @@ export default function Production() {
       variables,
       materials: toFormMaterials(detail.materials).concat([emptyRow()]),
     });
+    setLoadingEdit(false);
   }
 
   async function openRevisions(row) {
@@ -140,9 +151,46 @@ export default function Production() {
     return errs;
   }, [editing]);
 
+  const varErrors = useMemo(() => {
+    if (!editing) return {};
+    const errs = {};
+    for (const v of varDefs) {
+      const err = validateNumber(editing.variables[v.variable_key], { min: v.min_value, max: v.max_value, label: v.label });
+      if (err) errs[v.variable_key] = err;
+    }
+    return errs;
+  }, [editing, varDefs]);
+
+  // 역할이 명시적으로 'Polyol'/'Base Polyol' 또는 'MDI'로 지정된 원료 행만 합산한다. 원료명으로 역할을 추정하지 않는다.
+  function sumByRole(roles) {
+    if (!editing) return null;
+    const rows = editing.materials.filter((m) => roles.includes(m.role) && m.amount !== '' && !Number.isNaN(Number(m.amount)));
+    if (rows.length === 0) return null;
+    return rows.reduce((s, m) => s + Number(m.amount), 0);
+  }
+  const polyolFromRoles = useMemo(() => sumByRole(POLYOL_ROLES), [editing]);
+  const mdiFromRoles = useMemo(() => sumByRole(MDI_ROLES), [editing]);
+
+  const polyolManual = editing?.variables.polyol_kg !== '' && editing?.variables.polyol_kg != null ? Number(editing.variables.polyol_kg) : null;
+  const mdiManual = editing?.variables.mdi_kg !== '' && editing?.variables.mdi_kg != null ? Number(editing.variables.mdi_kg) : null;
+  const polyolMismatch = polyolFromRoles != null && polyolManual != null && Math.abs(polyolFromRoles - polyolManual) > MISMATCH_TOLERANCE;
+  const mdiMismatch = mdiFromRoles != null && mdiManual != null && Math.abs(mdiFromRoles - mdiManual) > MISMATCH_TOLERANCE;
+  const hasMismatch = polyolMismatch || mdiMismatch;
+  const mismatchReason = editing?.variables.material_variable_mismatch_note || '';
+
+  // 액비 = Polyol 합계 / MDI 합계 (원료 행 기준, 없으면 수동 입력값 사용). 분모 0은 계산 불가로 표시.
+  const liquidRatioPolyol = polyolFromRoles ?? polyolManual;
+  const liquidRatioMdi = mdiFromRoles ?? mdiManual;
+  let liquidRatioDisplay = '계산 불가 (Polyol/MDI 값 없음)';
+  if (liquidRatioPolyol != null && liquidRatioMdi != null) {
+    liquidRatioDisplay = liquidRatioMdi === 0 ? '계산 불가 (MDI가 0)' : `${liquidRatioPolyol} : ${liquidRatioMdi} = ${(liquidRatioPolyol / liquidRatioMdi).toFixed(3)}`;
+  }
+
   async function save() {
     if (!editing.production_date) { setError('생산일자를 입력하세요.'); return; }
     if (Object.keys(amountErrors).length > 0) { setError('투입량 값을 확인하세요.'); return; }
+    if (Object.keys(varErrors).length > 0) { setError('생산 변수 값을 확인하세요.'); return; }
+    if (hasMismatch && !mismatchReason.trim()) { setError('원료 합계와 입력값이 달라 변경 사유를 입력해야 합니다.'); return; }
     const payload = {
       ...editing,
       materials: editing.materials
@@ -208,6 +256,10 @@ export default function Production() {
       <div className="card">
         <ResponsiveTable columns={columns} rows={records} rowKey={(r) => r.id} onRowClick={openEdit} />
       </div>
+
+      {loadingEdit && !editing && (
+        <div className="modal-backdrop"><div className="modal"><p className="empty">불러오는 중…</p></div></div>
+      )}
 
       {editing && (
         <div className="modal-backdrop" onClick={() => setEditing(null)}>
@@ -291,10 +343,28 @@ export default function Production() {
               {varDefs.map((v) => (
                 <div className="field" key={v.variable_key}>
                   <label>{v.label}{v.unit ? ` (${v.unit})` : ''}</label>
-                  <input type="number" step="any" value={editing.variables[v.variable_key] ?? ''} onChange={(e) => updateVar(v.variable_key, e.target.value)} />
+                  <input
+                    type="number" step="any" value={editing.variables[v.variable_key] ?? ''}
+                    onChange={(e) => updateVar(v.variable_key, e.target.value)}
+                    style={varErrors[v.variable_key] ? { borderColor: 'var(--danger)' } : undefined}
+                  />
+                  {varErrors[v.variable_key] && <div className="error-text" style={{ marginTop: 2 }}>{varErrors[v.variable_key]}</div>}
                 </div>
               ))}
             </div>
+
+            <p style={{ fontSize: 12, color: 'var(--text-muted)' }}>
+              액비(Polyol : MDI, 원료 행에 역할을 'Polyol'/'MDI'로 지정하면 그 합계를 우선 사용): {liquidRatioDisplay}
+            </p>
+            {hasMismatch && (
+              <div className="card" style={{ borderColor: 'var(--danger)', marginBottom: 12 }}>
+                <p style={{ margin: '0 0 8px', fontSize: 13, color: 'var(--danger)' }}>
+                  역할 지정 원료 합계{polyolMismatch ? ` (Polyol ${polyolFromRoles})` : ''}{mdiMismatch ? ` (MDI ${mdiFromRoles})` : ''}
+                  와 입력한 생산변수 값{polyolMismatch ? ` (Polyol ${polyolManual})` : ''}{mdiMismatch ? ` (MDI ${mdiManual})` : ''}이 다릅니다. 사유를 입력하세요.
+                </p>
+                <input value={mismatchReason} onChange={(e) => updateVar('material_variable_mismatch_note', e.target.value)} placeholder="변경 사유 (예: 스케일 손실, 반올림)" />
+              </div>
+            )}
 
             <div className="field">
               <label>특이사항</label>

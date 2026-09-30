@@ -1,5 +1,6 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import { api } from '../api/client.js';
+import { validateNumber } from '../../../shared/validation.js';
 
 export default function Search() {
   const [varDefs, setVarDefs] = useState([]);
@@ -9,6 +10,7 @@ export default function Search() {
   const [results, setResults] = useState(null);
   const [mode, setMode] = useState('similarity');
   const [comparedKeys, setComparedKeys] = useState([]);
+  const [zeroWeight, setZeroWeight] = useState(false);
   const [error, setError] = useState('');
   const [detail, setDetail] = useState(null);
 
@@ -20,9 +22,19 @@ export default function Search() {
   const enabledVars = varDefs.filter((v) => v.is_enabled);
   const disabledVars = varDefs.filter((v) => !v.is_enabled);
 
+  const conditionErrors = useMemo(() => {
+    const errs = {};
+    for (const v of enabledVars) {
+      const err = validateNumber(conditions[v.variable_key], { min: v.min_value, max: v.max_value, label: v.label });
+      if (err) errs[v.variable_key] = err;
+    }
+    return errs;
+  }, [conditions, varDefs]);
+
   async function runSearch() {
     setError('');
     setDetail(null);
+    if (Object.keys(conditionErrors).length > 0) { setError('검색 조건 값을 확인하세요.'); return; }
     try {
       const cleanConditions = Object.fromEntries(Object.entries(conditions).filter(([, v]) => v !== '' && v != null));
       const cleanFilters = Object.fromEntries(Object.entries(filters).filter(([, v]) => v !== '' && v != null));
@@ -30,6 +42,7 @@ export default function Search() {
       setResults(data.results);
       setMode(data.mode);
       setComparedKeys(data.compared_keys || []);
+      setZeroWeight(!!data.zero_weight);
     } catch (e) {
       setError(e.message);
     }
@@ -66,7 +79,12 @@ export default function Search() {
           {enabledVars.map((v) => (
             <div className="field" key={v.variable_key}>
               <label>{v.label}{v.unit ? ` (${v.unit})` : ''} · 가중치 {v.weight}</label>
-              <input type="number" step="any" value={conditions[v.variable_key] ?? ''} onChange={(e) => setConditions((c) => ({ ...c, [v.variable_key]: e.target.value }))} />
+              <input
+                type="number" step="any" value={conditions[v.variable_key] ?? ''}
+                onChange={(e) => setConditions((c) => ({ ...c, [v.variable_key]: e.target.value }))}
+                style={conditionErrors[v.variable_key] ? { borderColor: 'var(--danger)' } : undefined}
+              />
+              {conditionErrors[v.variable_key] && <div className="error-text" style={{ marginTop: 2 }}>{conditionErrors[v.variable_key]}</div>}
             </div>
           ))}
         </div>
@@ -102,7 +120,8 @@ export default function Search() {
 
       {results && (
         <div className="card">
-          <h2 style={{ marginTop: 0, fontSize: 15 }}>검색 결과 {results.length}건 {mode === 'list' && '(조건 없음 · 목록 조회)'}</h2>
+          <h2 style={{ marginTop: 0, fontSize: 15 }}>검색 결과 {results.length}건 {mode === 'list' && !zeroWeight && '(조건 없음 · 목록 조회)'}</h2>
+          {zeroWeight && <p style={{ fontSize: 13, color: 'var(--danger)' }}>선택한 변수의 가중치가 모두 0이라 유사도 순위를 계산할 수 없어 목록만 표시합니다.</p>}
           {results.length === 0 && <div className="empty">일치하는 기록이 없습니다.</div>}
           {results.map((r) => (
             <div className="result-item" key={r.id} onClick={() => openDetail(r)}>

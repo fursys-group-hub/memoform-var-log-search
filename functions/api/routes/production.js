@@ -1,5 +1,6 @@
 import { Hono } from 'hono';
-import { buildMaterialLineInserts } from '../../lib/materials.js';
+import { buildMaterialLineInserts, validateMaterialLines } from '../../lib/materials.js';
+import { validateNumber } from '../../../shared/validation.js';
 
 const app = new Hono();
 
@@ -66,6 +67,21 @@ function validateHeader(body) {
   return null;
 }
 
+// 생산변수는 similarity_settings 카탈로그(항목별 min/max)를 기준으로 검증한다.
+async function validateVariables(db, variables) {
+  const entries = Object.entries(variables || {}).filter(([, v]) => v !== '' && v !== null && v !== undefined);
+  if (entries.length === 0) return null;
+  const { results: defs } = await db.prepare('SELECT variable_key, label, min_value, max_value FROM similarity_settings').all();
+  const byKey = Object.fromEntries(defs.map((d) => [d.variable_key, d]));
+  for (const [key, val] of entries) {
+    const def = byKey[key];
+    if (!def) continue; // 카탈로그에 없는 임의 키(예: 사유 메모)는 검증하지 않는다.
+    const err = validateNumber(val, { min: def.min_value, max: def.max_value, label: def.label });
+    if (err) return err;
+  }
+  return null;
+}
+
 function writeVariableInserts(db, productionId, variables) {
   const entries = Object.entries(variables || {}).filter(([, v]) => v !== '' && v !== null && v !== undefined);
   return entries.map(([key, val]) => {
@@ -79,10 +95,10 @@ function writeVariableInserts(db, productionId, variables) {
 
 app.post('/', async (c) => {
   const body = await c.req.json();
-  const error = validateHeader(body);
+  const db = c.env.DB;
+  const error = validateHeader(body) || validateMaterialLines(body.materials) || (await validateVariables(db, body.variables));
   if (error) return c.json({ error }, 400);
   const { production_date, product_type = null, recipe_id = null, size = null, lot = null, worker = null, note = null, variables = {}, materials = [] } = body;
-  const db = c.env.DB;
 
   let recipeNameSnapshot = null;
   if (recipe_id) {
@@ -107,10 +123,10 @@ app.post('/', async (c) => {
 app.put('/:id', async (c) => {
   const id = c.req.param('id');
   const body = await c.req.json();
-  const error = validateHeader(body);
+  const db = c.env.DB;
+  const error = validateHeader(body) || validateMaterialLines(body.materials) || (await validateVariables(db, body.variables));
   if (error) return c.json({ error }, 400);
   const { production_date, product_type = null, recipe_id = null, size = null, lot = null, worker = null, note = null, variables = {}, materials = [] } = body;
-  const db = c.env.DB;
   const existing = await db.prepare('SELECT * FROM production_records WHERE id = ?').bind(id).first();
   if (!existing) return c.json({ error: 'not_found' }, 404);
   const existingVariables = await db.prepare('SELECT variable_key, value_number, value_text FROM production_variables WHERE production_id = ?').bind(id).all();

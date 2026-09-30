@@ -1,10 +1,13 @@
 import { Hono } from 'hono';
+import { validateNumber } from '../../../shared/validation.js';
 
 const app = new Hono();
 
 // AI/ML 미사용: 변수별 차이(정규화) x 가중치로 유사도 점수를 계산한다.
-// score = sum(weight_i * similarity_i) / sum(weight_i)   (양쪽 다 값이 있는 변수만 사용)
-// similarity_i = max(0, 1 - |cand - target| / (|target| 또는 1))
+// rawScore = sum(weight_i * similarity_i) / sum(matched weight_i)  (양쪽 다 값이 있는 변수만)
+// coverage = sum(matched weight_i) / sum(요청한 모든 변수의 weight_i)  -- 누락값이 많은 기록이
+//   일부 변수만 우연히 완전 일치해 전체보다 부당하게 앞서지 않도록 가중치 기준 커버리지로 보정한다.
+// score = rawScore * coverage
 app.post('/similarity', async (c) => {
   const db = c.env.DB;
   const body = await c.req.json();
@@ -13,15 +16,24 @@ app.post('/similarity', async (c) => {
   const limit = Math.min(Number(body.limit) || 20, 100);
 
   const { results: settings } = await db
-    .prepare('SELECT variable_key, label, weight FROM similarity_settings WHERE is_enabled = 1')
+    .prepare('SELECT variable_key, label, weight, min_value, max_value FROM similarity_settings WHERE is_enabled = 1')
     .all();
-  const weightByKey = Object.fromEntries(settings.map((s) => [s.variable_key, s.weight]));
-  const labelByKey = Object.fromEntries(settings.map((s) => [s.variable_key, s.label]));
+  const defByKey = Object.fromEntries(settings.map((s) => [s.variable_key, s]));
 
   // 값이 입력된(빈 문자열이 아닌) 변수만 비교 대상으로 한다. 0은 유효한 값으로 취급한다.
   const targetKeys = Object.keys(conditions).filter(
-    (k) => weightByKey[k] != null && conditions[k] !== '' && conditions[k] !== null && !Number.isNaN(Number(conditions[k]))
+    (k) => defByKey[k] != null && conditions[k] !== '' && conditions[k] !== null && !Number.isNaN(Number(conditions[k]))
   );
+
+  for (const key of targetKeys) {
+    const def = defByKey[key];
+    const err = validateNumber(conditions[key], { min: def.min_value, max: def.max_value, label: def.label });
+    if (err) return c.json({ error: `검색 조건 - ${err}` }, 400);
+  }
+
+  const weightByKey = Object.fromEntries(settings.map((s) => [s.variable_key, s.weight]));
+  const labelByKey = Object.fromEntries(settings.map((s) => [s.variable_key, s.label]));
+  const weightTotalAll = targetKeys.reduce((sum, k) => sum + (weightByKey[k] || 0), 0);
 
   const whereParts = [];
   const params = [];
@@ -42,14 +54,24 @@ app.post('/similarity', async (c) => {
 
   const ids = candidates.map((r) => r.id);
   const idPlaceholders = ids.map(() => '?').join(',');
+  const { results: passFail } = await attachPassFail(db, ids, idPlaceholders);
 
   // 수치 조건이 없으면(제품/레시피/기간 필터만) 점수 없이 목록만 반환한다.
   if (targetKeys.length === 0) {
-    const { results: passFail } = await attachPassFail(db, ids, idPlaceholders);
     return c.json({
       results: candidates.slice(0, limit).map((cand) => ({ ...cand, score: null, matched_count: 0, matched_keys: [], pass_fail: passFail[cand.id] || null })),
       compared_keys: [],
       mode: 'list',
+    });
+  }
+
+  // 요청한 변수의 가중치 합이 0이면 순위를 매길 수 없다 - 명확히 알리고 목록만 반환한다.
+  if (weightTotalAll === 0) {
+    return c.json({
+      results: candidates.slice(0, limit).map((cand) => ({ ...cand, score: null, matched_count: 0, matched_keys: [], pass_fail: passFail[cand.id] || null })),
+      compared_keys: targetKeys.map((k) => labelByKey[k] || k),
+      mode: 'list',
+      zero_weight: true,
     });
   }
 
@@ -67,13 +89,11 @@ app.post('/similarity', async (c) => {
     (varsByProduction[v.production_id] ||= {})[v.variable_key] = v.value_number;
   }
 
-  const { results: passFail } = await attachPassFail(db, ids, idPlaceholders);
-
   const scored = candidates
     .map((cand) => {
       const values = varsByProduction[cand.id] || {};
       let weightedSum = 0;
-      let weightTotal = 0;
+      let weightMatched = 0;
       const matchedKeys = [];
       for (const key of targetKeys) {
         if (values[key] == null) continue;
@@ -83,10 +103,15 @@ app.post('/similarity', async (c) => {
         const sim = Math.max(0, 1 - diff / scale);
         const w = weightByKey[key] || 0;
         weightedSum += sim * w;
-        weightTotal += w;
+        weightMatched += w;
         matchedKeys.push(labelByKey[key] || key);
       }
-      const score = weightTotal > 0 ? weightedSum / weightTotal : null;
+      let score = null;
+      if (weightMatched > 0) {
+        const rawScore = weightedSum / weightMatched;
+        const coverage = weightMatched / weightTotalAll;
+        score = rawScore * coverage;
+      }
       return { ...cand, score, matched_count: matchedKeys.length, matched_keys: matchedKeys, pass_fail: passFail[cand.id] || null };
     })
     .sort((a, b) => (b.score ?? -1) - (a.score ?? -1) || b.matched_count - a.matched_count)

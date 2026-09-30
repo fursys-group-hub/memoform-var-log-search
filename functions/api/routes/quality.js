@@ -1,4 +1,5 @@
 import { Hono } from 'hono';
+import { validateNumber } from '../../../shared/validation.js';
 
 const app = new Hono();
 
@@ -29,10 +30,17 @@ app.put('/:productionId', async (c) => {
   if (!production) return c.json({ error: 'not_found' }, 404);
 
   const { inspected_at = null, inspector = null, note = null, results = {} } = await c.req.json();
-  const { results: items } = await db.prepare('SELECT id, key, data_type FROM quality_items WHERE is_active = 1').all();
+  const { results: items } = await db.prepare('SELECT id, key, label, data_type, min_value, max_value FROM quality_items WHERE is_active = 1').all();
   const itemByKey = Object.fromEntries(items.map((i) => [i.key, i]));
 
   const entries = Object.entries(results).filter(([, v]) => v !== '' && v !== null && v !== undefined);
+  for (const [key, val] of entries) {
+    const item = itemByKey[key];
+    if (!item || item.data_type !== 'number') continue;
+    const err = validateNumber(val, { min: item.min_value, max: item.max_value, label: item.label });
+    if (err) return c.json({ error: err }, 400);
+  }
+
   const writes = [db.prepare('DELETE FROM quality_results WHERE production_id = ?').bind(productionId)];
   for (const [key, val] of entries) {
     const item = itemByKey[key];

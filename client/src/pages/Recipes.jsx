@@ -1,9 +1,10 @@
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { api } from '../api/client.js';
 import ResponsiveTable from '../components/ResponsiveTable.jsx';
 import { sumByUnit, validateAmount } from '../lib/units.js';
+import { validateField } from '../../../shared/validation.js';
 
-const ROLE_SUGGESTIONS = ['Base Polyol', 'Polyol', '첨가제', '촉매', '기타'];
+const ROLE_SUGGESTIONS = ['Base Polyol', 'Polyol', 'MDI', '첨가제', '촉매', '기타'];
 const emptyForm = { name: '', product_type: '', category: '', target_density: '', target_hardness: '', version_label: '', note: '', materials: [] };
 const emptyRow = () => ({ material_id: '', name: '', amount: '', unit: '', role: '' });
 
@@ -14,6 +15,8 @@ export default function Recipes() {
   const [editing, setEditing] = useState(null);
   const [error, setError] = useState('');
   const [saving, setSaving] = useState(false);
+  const [loadingEdit, setLoadingEdit] = useState(false);
+  const editRequestRef = useRef(0);
 
   function load() {
     api.get(`/recipes${q ? `?q=${encodeURIComponent(q)}` : ''}`).then(setRecipes).catch((e) => setError(e.message));
@@ -31,14 +34,18 @@ export default function Recipes() {
     return map;
   }, [materials]);
 
-  function openNew() { setEditing({ ...emptyForm, materials: [emptyRow()] }); }
+  function openNew() { editRequestRef.current += 1; setEditing({ ...emptyForm, materials: [emptyRow()] }); setLoadingEdit(false); }
 
   function toFormMaterials(list) {
     return list.map((m) => ({ material_id: m.material_id, name: m.material_name, amount: m.amount, unit: m.unit || '', role: m.role || '' }));
   }
 
   async function openEdit(row) {
+    const requestId = ++editRequestRef.current;
+    setLoadingEdit(true);
+    setEditing(null);
     const detail = await api.get(`/recipes/${row.id}`);
+    if (requestId !== editRequestRef.current) return;
     setEditing({
       id: detail.id,
       name: detail.name,
@@ -50,10 +57,16 @@ export default function Recipes() {
       note: detail.note || '',
       materials: toFormMaterials(detail.materials).concat([emptyRow()]),
     });
+    setLoadingEdit(false);
   }
 
   async function copyRow(row) {
+    const requestId = ++editRequestRef.current;
+    setLoadingEdit(true);
+    setEditing(null);
     const detail = await api.get(`/recipes/${row.id}`);
+    if (requestId !== editRequestRef.current) return;
+    setLoadingEdit(false);
     setEditing({
       name: `${detail.name} (복사)`,
       product_type: detail.product_type || '',
@@ -117,8 +130,12 @@ export default function Recipes() {
     return errs;
   }, [editing]);
 
+  const densityError = editing ? validateField('recipe.target_density', editing.target_density) : null;
+  const hardnessError = editing ? validateField('recipe.target_hardness', editing.target_hardness) : null;
+
   async function save() {
     if (!editing.name.trim()) { setError('레시피명을 입력하세요.'); return; }
+    if (densityError || hardnessError) { setError('목표 밀도/경도 값을 확인하세요.'); return; }
     if (Object.keys(amountErrors).length > 0) { setError('투입량 값을 확인하세요.'); return; }
     const payload = {
       ...editing,
@@ -184,6 +201,10 @@ export default function Recipes() {
         <ResponsiveTable columns={columns} rows={recipes} rowKey={(r) => r.id} onRowClick={openEdit} />
       </div>
 
+      {loadingEdit && !editing && (
+        <div className="modal-backdrop"><div className="modal"><p className="empty">불러오는 중…</p></div></div>
+      )}
+
       {editing && (
         <div className="modal-backdrop" onClick={() => setEditing(null)}>
           <div className="modal" onClick={(e) => e.stopPropagation()}>
@@ -207,11 +228,13 @@ export default function Recipes() {
               </div>
               <div className="field">
                 <label>목표 밀도</label>
-                <input type="number" step="any" value={editing.target_density} onChange={(e) => updateField('target_density', e.target.value)} />
+                <input type="number" step="any" value={editing.target_density} onChange={(e) => updateField('target_density', e.target.value)} style={densityError ? { borderColor: 'var(--danger)' } : undefined} />
+                {densityError && <div className="error-text" style={{ marginTop: 2 }}>{densityError}</div>}
               </div>
               <div className="field">
                 <label>목표 경도</label>
-                <input type="number" step="any" value={editing.target_hardness} onChange={(e) => updateField('target_hardness', e.target.value)} />
+                <input type="number" step="any" value={editing.target_hardness} onChange={(e) => updateField('target_hardness', e.target.value)} style={hardnessError ? { borderColor: 'var(--danger)' } : undefined} />
+                {hardnessError && <div className="error-text" style={{ marginTop: 2 }}>{hardnessError}</div>}
               </div>
             </div>
             <div className="field">
