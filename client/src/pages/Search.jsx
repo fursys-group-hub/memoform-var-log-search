@@ -2,21 +2,26 @@ import { useEffect, useMemo, useState } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
 import { api } from '../api/client.js';
 import { validateNumber } from '../../../shared/validation.js';
+import { todayLocal, daysAgoLocal } from '../lib/date.js';
 
-const today = () => new Date().toISOString().slice(0, 10);
+const today = todayLocal;
+
+// 상세보기 등 다른 화면에 갔다 돌아왔을 때 조건·결과·스크롤 위치를 복원하기 위한 모듈 메모리 캐시.
+// 브라우저 저장소(localStorage 등)는 쓰지 않는다 - 탭을 새로고침하면 그냥 비워진다.
+let pageCache = null;
 
 export default function Search() {
   const navigate = useNavigate();
   const [varDefs, setVarDefs] = useState([]);
   const [recipes, setRecipes] = useState([]);
-  const [conditions, setConditions] = useState({});
-  const [filters, setFilters] = useState({ from: '', to: '', product_type: '', recipe_id: '', q: '' });
-  const [period, setPeriod] = useState('');
-  const [showDetailFilters, setShowDetailFilters] = useState(false);
-  const [results, setResults] = useState(null);
-  const [mode, setMode] = useState('similarity');
-  const [comparedKeys, setComparedKeys] = useState([]);
-  const [zeroWeight, setZeroWeight] = useState(false);
+  const [conditions, setConditions] = useState(() => pageCache?.conditions || {});
+  const [filters, setFilters] = useState(() => pageCache?.filters || { from: '', to: '', product_type: '', recipe_id: '', q: '' });
+  const [period, setPeriod] = useState(() => pageCache?.period || '');
+  const [showDetailFilters, setShowDetailFilters] = useState(() => pageCache?.showDetailFilters || false);
+  const [results, setResults] = useState(() => pageCache?.results ?? null);
+  const [mode, setMode] = useState(() => pageCache?.mode || 'similarity');
+  const [comparedKeys, setComparedKeys] = useState(() => pageCache?.comparedKeys || []);
+  const [zeroWeight, setZeroWeight] = useState(() => pageCache?.zeroWeight || false);
   const [error, setError] = useState('');
   const [detail, setDetail] = useState(null);
 
@@ -24,6 +29,24 @@ export default function Search() {
     api.get('/settings/similarity').then(setVarDefs).catch(() => {});
     api.get('/recipes').then(setRecipes).catch(() => {});
   }, []);
+
+  useEffect(() => {
+    pageCache = { conditions, filters, period, showDetailFilters, results, mode, comparedKeys, zeroWeight };
+  }, [conditions, filters, period, showDetailFilters, results, mode, comparedKeys, zeroWeight]);
+
+  // 목록 복원 뒤 스크롤 위치도 한 번 복원한다(결과 렌더 이후 높이가 확정돼야 하므로 다음 틱에).
+  useEffect(() => {
+    if (pageCache?.scrollY) {
+      const y = pageCache.scrollY;
+      requestAnimationFrame(() => window.scrollTo(0, y));
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
+  function goTo(path) {
+    pageCache = { ...pageCache, scrollY: window.scrollY };
+    navigate(path);
+  }
 
   const enabledVars = varDefs.filter((v) => v.is_enabled);
   const disabledVars = varDefs.filter((v) => !v.is_enabled);
@@ -41,8 +64,8 @@ export default function Search() {
     if (p === '') { setFilters((f) => ({ ...f, from: '', to: '' })); return; }
     const toStr = today();
     let fromStr = toStr;
-    if (p === '7d') { const d = new Date(); d.setDate(d.getDate() - 7); fromStr = d.toISOString().slice(0, 10); }
-    if (p === '30d') { const d = new Date(); d.setDate(d.getDate() - 30); fromStr = d.toISOString().slice(0, 10); }
+    if (p === '7d') fromStr = daysAgoLocal(7);
+    if (p === '30d') fromStr = daysAgoLocal(30);
     setFilters((f) => ({ ...f, from: fromStr, to: toStr }));
   }
 
@@ -250,9 +273,9 @@ export default function Search() {
             <p style={{ fontSize: 13 }}>{detail.production.note || '없음'}</p>
 
             <div className="modal-actions">
-              <button className="btn-ghost" onClick={() => navigate(`/production?open=${detail.id}`)}>생산기록 상세로 이동</button>
-              <button className="btn-ghost" onClick={() => navigate(`/quality?production_id=${detail.id}`)}>품질검사로 이동</button>
-              <button className="btn-ghost" onClick={() => navigate(`/defects?production_id=${detail.id}&prefill=1`)}>불량 대응 기록으로 이동</button>
+              <button className="btn-ghost" onClick={() => goTo(`/production?open=${detail.id}`)}>생산기록 상세로 이동</button>
+              <button className="btn-ghost" onClick={() => goTo(`/quality?production_id=${detail.id}`)}>품질검사로 이동</button>
+              <button className="btn-ghost" onClick={() => goTo(`/defects?production_id=${detail.id}&prefill=1`)}>불량 대응 기록으로 이동</button>
               <button className="btn-ghost" onClick={() => setDetail(null)}>닫기</button>
             </div>
           </div>

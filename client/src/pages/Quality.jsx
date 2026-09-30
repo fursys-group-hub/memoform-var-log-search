@@ -3,15 +3,18 @@ import { useSearchParams, useNavigate } from 'react-router-dom';
 import { api } from '../api/client.js';
 import ConfirmDialog from '../components/ConfirmDialog.jsx';
 import { isDirty } from '../lib/dirty.js';
+import { useDirtyGuard } from '../lib/dirtyGuard.jsx';
 import { validateNumber } from '../../../shared/validation.js';
+import { todayLocal } from '../lib/date.js';
 
 export default function Quality() {
   const navigate = useNavigate();
+  const guard = useDirtyGuard();
   const [searchParams, setSearchParams] = useSearchParams();
   const productionId = searchParams.get('production_id') || '';
   const [records, setRecords] = useState([]);
   const [items, setItems] = useState([]);
-  const [header, setHeader] = useState({ inspected_at: new Date().toISOString().slice(0, 10), inspector: '', note: '' });
+  const [header, setHeader] = useState({ inspected_at: todayLocal(), inspector: '', note: '' });
   const [values, setValues] = useState({});
   const [error, setError] = useState('');
   const [saved, setSaved] = useState(false);
@@ -38,7 +41,7 @@ export default function Quality() {
       for (const r of results) v[r.item_key] = r.value_number ?? r.value_text ?? '';
       const h = results[0]
         ? { inspected_at: results[0].inspected_at || '', inspector: results[0].inspector || '', note: results[0].note || '' }
-        : { inspected_at: new Date().toISOString().slice(0, 10), inspector: '', note: '' };
+        : { inspected_at: todayLocal(), inspector: '', note: '' };
       setValues(v);
       setHeader(h);
       initialRef.current = { values: v, header: h };
@@ -56,6 +59,11 @@ export default function Quality() {
     if (isDirty(initialRef.current, { values, header })) { setPendingSwitch(id); return; }
     doSwitch(id);
   }
+
+  useEffect(() => {
+    guard.setDirty(isDirty(initialRef.current, { values, header }));
+  }, [values, header]);
+  useEffect(() => () => guard.setDirty(false), []); // 화면을 떠나면 해제
 
   const valueErrors = useMemo(() => {
     const errs = {};
@@ -76,6 +84,7 @@ export default function Quality() {
       setSaved(true);
       setError('');
       initialRef.current = { values, header };
+      guard.setDirty(false);
       if (andNext) {
         const reusedHeader = { inspected_at: header.inspected_at, inspector: header.inspector, note: '' };
         setValues({});
@@ -186,7 +195,7 @@ export default function Quality() {
             <textarea id="q-note" rows={2} value={header.note} onChange={(e) => setHeader((h) => ({ ...h, note: e.target.value }))} />
           </div>
 
-          <div className="modal-actions sticky" style={{ justifyContent: 'flex-start' }}>
+          <div className="page-actions">
             <button className="btn-primary" onClick={() => save(false)} disabled={saving}>{saving ? '저장 중…' : '저장'}</button>
             <button className="btn-ghost" onClick={() => save(true)} disabled={saving}>저장 후 다음 기록 작성</button>
             {saved && !saving && <span style={{ color: 'var(--ok)', fontSize: 13, alignSelf: 'center' }}>저장되었습니다.</span>}

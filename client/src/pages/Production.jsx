@@ -7,9 +7,10 @@ import { isDirty } from '../lib/dirty.js';
 import { sumByUnit, validateAmount } from '../lib/units.js';
 import { ROLE_SUGGESTIONS, polyolMdiMismatch } from '../lib/foam.js';
 import { validateNumber } from '../../../shared/validation.js';
+import { todayLocal, daysAgoLocal } from '../lib/date.js';
 
 const emptyRow = () => ({ material_id: '', name: '', amount: '', unit: '', role: '' });
-const emptyForm = { production_date: new Date().toISOString().slice(0, 10), product_type: '', recipe_id: '', size: '', lot: '', specimen_no: '', worker: '', note: '', variables: {}, materials: [emptyRow()] };
+const emptyForm = { production_date: todayLocal(), product_type: '', recipe_id: '', size: '', lot: '', specimen_no: '', worker: '', note: '', variables: {}, materials: [emptyRow()] };
 
 function toFormMaterials(list) {
   return (list || []).map((m) => ({ material_id: m.material_id, name: m.material_name, amount: m.amount, unit: m.unit || '', role: m.role || '' }));
@@ -30,6 +31,8 @@ export default function Production() {
   const [filters, setFilters] = useState({ from: '', to: '', product_type: '', q: '' });
   const [period, setPeriod] = useState('');
   const [confirmClose, setConfirmClose] = useState(false);
+  const [confirmDelete, setConfirmDelete] = useState(null);
+  const [listLoading, setListLoading] = useState(true);
   const [confirmReplaceMaterials, setConfirmReplaceMaterials] = useState(false);
   const [justSaved, setJustSaved] = useState(null); // 저장 직후 재사용할 기본정보
   const [copyFilter, setCopyFilter] = useState({ product_type: '', from: '', to: '' });
@@ -38,21 +41,22 @@ export default function Production() {
   const modalRef = useRef(null);
 
   function load() {
+    setListLoading(true);
     const params = new URLSearchParams();
     if (filters.from) params.set('from', filters.from);
     if (filters.to) params.set('to', filters.to);
     if (filters.product_type) params.set('product_type', filters.product_type);
     if (filters.q) params.set('q', filters.q);
-    api.get(`/production?${params.toString()}`).then(setRecords).catch((e) => setError(e.message));
+    api.get(`/production?${params.toString()}`).then(setRecords).catch((e) => setError(e.message)).finally(() => setListLoading(false));
   }
 
   function applyPeriod(p) {
     setPeriod(p);
     if (p === '') { setFilters((f) => ({ ...f, from: '', to: '' })); return; }
-    const toStr = new Date().toISOString().slice(0, 10);
+    const toStr = todayLocal();
     let fromStr = toStr;
-    if (p === '7d') { const d = new Date(); d.setDate(d.getDate() - 7); fromStr = d.toISOString().slice(0, 10); }
-    if (p === '30d') { const d = new Date(); d.setDate(d.getDate() - 30); fromStr = d.toISOString().slice(0, 10); }
+    if (p === '7d') fromStr = daysAgoLocal(7);
+    if (p === '30d') fromStr = daysAgoLocal(30);
     setFilters((f) => ({ ...f, from: fromStr, to: toStr }));
   }
 
@@ -100,7 +104,6 @@ export default function Production() {
       ...e,
       product_type: detail.product_type || '',
       recipe_id: detail.recipe_id || '',
-      size: detail.size || '',
       variables,
       materials: toFormMaterials(detail.materials).concat([emptyRow()]),
     }));
@@ -196,10 +199,6 @@ export default function Production() {
     });
   }
 
-  const totalLines = useMemo(() => {
-    if (!editing) return [];
-    return sumByUnit(editing.materials.filter((m) => m.name.trim() && m.amount !== ''));
-  }, [editing]);
   const amountErrors = useMemo(() => {
     if (!editing) return {};
     const errs = {};
@@ -210,6 +209,10 @@ export default function Production() {
     });
     return errs;
   }, [editing]);
+  const totalLines = useMemo(() => {
+    if (!editing) return [];
+    return sumByUnit(editing.materials.filter((m, idx) => m.name.trim() && m.amount !== '' && !amountErrors[idx]));
+  }, [editing, amountErrors]);
 
   const varErrors = useMemo(() => {
     if (!editing) return {};
@@ -267,16 +270,20 @@ export default function Production() {
     }
   }
 
-  async function remove(id) {
+  function requestRemove(row) { setConfirmDelete(row); }
+
+  async function doRemove() {
+    const row = confirmDelete;
+    setConfirmDelete(null);
     try {
-      await api.del(`/production/${id}`);
+      await api.del(`/production/${row.id}`);
       load();
       return;
     } catch (e) {
       if (String(e.message) !== 'has_references') { setError(e.message); return; }
     }
-    const impact = await api.get(`/production/${id}/impact`);
-    alert(`품질검사 ${impact.quality_count}건, 불량대응 ${impact.defect_count}건이 이 기록에 연결되어 있어 삭제할 수 없습니다. 먼저 연결된 기록을 정리해주세요.`);
+    const impact = await api.get(`/production/${row.id}/impact`);
+    alert(`품질검사 ${impact.quality_count}건, 불량대응 ${impact.defect_count}건이 이 기록에 연결되어 있어 삭제할 수 없습니다. 먼저 연결된 기록을 정리해주세요. (삭제되지 않았습니다)`);
   }
 
   const filteredCopyRecords = useMemo(() => {
@@ -288,7 +295,7 @@ export default function Production() {
   }, [records, copyFilter]);
 
   const columns = [
-    { key: 'production_date', label: '생산일' },
+    { key: 'production_date', label: '발포일' },
     { key: 'product_type', label: '제품구분' },
     { key: 'recipe_name', label: '레시피' },
     { key: 'specimen_no', label: '시편번호', render: (r) => r.specimen_no || (r.lot ? `LOT ${r.lot}` : '-') },
@@ -298,7 +305,7 @@ export default function Production() {
       <span style={{ display: 'flex', gap: 6 }}>
         <button className="btn-ghost" onClick={(e) => { e.stopPropagation(); navigate(`/quality?production_id=${r.id}`); }}>품질검사</button>
         <button className="btn-ghost" onClick={(e) => { e.stopPropagation(); openRevisions(r); }}>이력</button>
-        <button className="btn-danger" onClick={(e) => { e.stopPropagation(); remove(r.id); }}>삭제</button>
+        <button className="btn-danger" onClick={(e) => { e.stopPropagation(); requestRemove(r); }}>삭제</button>
       </span>
     ) },
   ];
@@ -325,10 +332,12 @@ export default function Production() {
         ))}
       </div>
       <div className="card">
-        <ResponsiveTable
-          columns={columns} rows={records} rowKey={(r) => r.id} onRowClick={openEdit}
-          emptyText="아직 생산기록이 없습니다. 위 [+ 생산기록 등록] 버튼으로 첫 기록을 시작하세요."
-        />
+        {listLoading ? <p className="empty">불러오는 중…</p> : (
+          <ResponsiveTable
+            columns={columns} rows={records} rowKey={(r) => r.id} onRowClick={openEdit}
+            emptyText="아직 생산기록이 없습니다. 위 [+ 생산기록 등록] 버튼으로 첫 기록을 시작하세요."
+          />
+        )}
       </div>
 
       {loadingEdit && !editing && (
@@ -360,13 +369,13 @@ export default function Production() {
                       <option key={r.id} value={r.id}>{r.production_date} · {r.product_type || ''} · {r.recipe_name || ''} · 시편 {r.specimen_no || r.lot || ''}</option>
                     ))}
                   </select>
-                  <p className="hint-text">복사됨: 제품구분·레시피·사이즈·원료구성·생산변수. 복사 안 됨: 생산일·LOT·작업자(직접 입력).</p>
+                  <p className="hint-text">복사됨: 제품구분·레시피·원료구성·생산변수. 복사 안 됨: 발포일·LOT·시편번호·작업자(직접 입력).</p>
                 </div>
               </>
             )}
             <div className="grid grid-2">
               <div className="field">
-                <label htmlFor="pd-date">생산일 <span style={{ color: 'var(--danger)' }}>*</span></label>
+                <label htmlFor="pd-date">발포일 <span style={{ color: 'var(--danger)' }}>*</span></label>
                 <input id="pd-date" type="date" value={editing.production_date} onChange={(e) => updateField('production_date', e.target.value)} data-invalid={!editing.production_date || undefined} />
               </div>
               <div className="field">
@@ -384,11 +393,13 @@ export default function Production() {
                   <button type="button" className="btn-ghost" onClick={loadRecipeMaterials} disabled={!editing.recipe_id}>구성 불러오기</button>
                 </div>
               </div>
-              <div className="field">
-                <label htmlFor="pd-size">사이즈</label>
-                <input id="pd-size" list="pd-size-options" value={editing.size} onChange={(e) => updateField('size', e.target.value)} />
-                <datalist id="pd-size-options">{recentSizes.map((s) => <option key={s} value={s} />)}</datalist>
-              </div>
+              {editing.size && (
+                <div className="field">
+                  <label htmlFor="pd-size">사이즈 (과거 값, 신규 시편에는 없는 항목)</label>
+                  <input id="pd-size" list="pd-size-options" value={editing.size} onChange={(e) => updateField('size', e.target.value)} />
+                  <datalist id="pd-size-options">{recentSizes.map((s) => <option key={s} value={s} />)}</datalist>
+                </div>
+              )}
               <div className="field">
                 <label htmlFor="pd-lot">LOT (실제 생산 LOT)</label>
                 <input id="pd-lot" value={editing.lot} onChange={(e) => updateField('lot', e.target.value)} />
@@ -443,8 +454,8 @@ export default function Production() {
                 );
               })}
             </details>
-            <div style={{ textAlign: 'right', fontSize: 13, color: 'var(--text-muted)', marginBottom: 12 }}>
-              총량: {totalLines.length ? totalLines.join(' + ') : '0'}
+            <div style={{ textAlign: 'right', fontSize: 13, color: Object.keys(amountErrors).length ? 'var(--danger)' : 'var(--text-muted)', marginBottom: 12 }}>
+              {Object.keys(amountErrors).length ? '총량: 입력값 확인 필요 (오류 있는 원료 제외)' : `총량: ${totalLines.length ? totalLines.join(' + ') : '0'}`}
             </div>
 
             <div className="section-title">생산조건</div>
@@ -510,6 +521,14 @@ export default function Production() {
         discardLabel="취소"
         onContinue={() => { setConfirmReplaceMaterials(false); applyRecipeMaterials(); }}
         onDiscard={() => setConfirmReplaceMaterials(false)}
+      />
+      <ConfirmDialog
+        open={!!confirmDelete}
+        title="생산기록 삭제"
+        message={confirmDelete ? `${confirmDelete.production_date} · ${confirmDelete.product_type || '-'} · 시편 ${confirmDelete.specimen_no || confirmDelete.lot || '-'} 기록을 삭제할까요? 품질검사·불량대응이 연결된 기록은 삭제되지 않고 안내만 표시됩니다. 이 작업은 되돌릴 수 없습니다.` : ''}
+        continueLabel="취소" discardLabel="삭제"
+        onContinue={() => setConfirmDelete(null)}
+        onDiscard={doRemove}
       />
 
       {revisions && (

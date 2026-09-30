@@ -79,11 +79,16 @@ body {
 
 input, select, textarea {
   font: inherit; border: 1px solid var(--border); border-radius: 8px;
-  padding: 8px 10px; background: #fff; color: var(--text);
+  padding: 8px 10px; background: #fff; color: var(--text); min-width: 0;
 }
 textarea { resize: vertical; }
+/* select는 가장 긴 option 텍스트로 늘어나 페이지 폭을 밀어낸다(모바일 가로넘침의 주 원인) - 항상 컨테이너 폭에 맞춘다 */
+select { width: 100%; }
 label { font-size: 12px; color: var(--text-muted); display: block; margin-bottom: 4px; }
-.field { margin-bottom: 12px; }
+.field { margin-bottom: 12px; min-width: 0; }
+.field > input, .field > select, .field > textarea { width: 100%; }
+/* CSS Grid 기본 min-width:auto 때문에 긴 콘텐츠(긴 select 등)가 트랙 밖으로 넘치는 것을 막는다 */
+.grid > * { min-width: 0; }
 .section-title { font-size: 13px; font-weight: 700; margin: 18px 0 8px; padding-top: 10px; border-top: 1px solid var(--border); }
 .section-title:first-of-type { border-top: none; padding-top: 0; margin-top: 0; }
 .hint-text { font-size: 12px; color: var(--text-muted); margin: 4px 0 10px; }
@@ -140,6 +145,20 @@ tr:hover td { background: #fafaff; }
 .plan-badge { display: inline-block; font-size: 11px; padding: 1px 7px; border-radius: 999px; background: #eef0fb; color: #5a5fbf; margin-left: 6px; }
 .confirmed-badge { display: inline-block; font-size: 11px; padding: 1px 7px; border-radius: 999px; background: #e6f6f0; color: var(--ok); margin-left: 6px; }
 
+.setting-card { border: 1px solid var(--border); border-radius: 10px; padding: 12px; margin-bottom: 10px; }
+.setting-card-title { font-weight: 700; font-size: 14px; margin-bottom: 8px; display: flex; justify-content: space-between; align-items: center; gap: 8px; }
+.setting-card-row { display: flex; justify-content: space-between; align-items: center; gap: 8px; padding: 4px 0; font-size: 13px; }
+.setting-card-row label { margin: 0; flex-shrink: 0; }
+.setting-card-row input, .setting-card-row select { width: auto; flex: 1; max-width: 140px; }
+.desktop-only-table { display: block; }
+@media (max-width: 860px) {
+  .desktop-only-table { display: none; }
+  .setting-cards { display: block; }
+}
+@media (min-width: 861px) {
+  .setting-cards { display: none; }
+}
+
 .modal-backdrop {
   position: fixed; inset: 0; background: rgba(20, 20, 40, 0.35);
   display: flex; align-items: flex-start; justify-content: center;
@@ -159,6 +178,20 @@ tr:hover td { background: #fafaff; }
   .modal-backdrop { padding: 0; align-items: stretch; }
   .modal { max-width: none; max-height: 100vh; height: 100vh; border-radius: 0; }
   .modal-actions.sticky { padding-bottom: calc(12px + env(safe-area-inset-bottom, 0px)); }
+}
+
+/* 모달이 아닌 일반 페이지(품질검사, 빠른 시편 기록)의 저장 바.
+   .modal-actions.sticky는 height:100vh 모달 전용이라 일반 페이지에 쓰면
+   하단 고정 내비게이션과 같은 자리(viewport bottom)에 겹쳐 오탭으로 이어졌다 -
+   모바일에서는 하단 내비 높이만큼 띄워 겹치지 않게 한다. */
+.page-actions {
+  position: sticky; bottom: 0; z-index: 25;
+  display: flex; gap: 8px; align-items: center; flex-wrap: wrap;
+  background: var(--surface); border-top: 1px solid var(--border);
+  margin: 16px -28px -24px; padding: 12px 28px;
+}
+@media (max-width: 860px) {
+  .page-actions { bottom: 58px; margin: 16px -14px -14px; padding: 10px 14px; }
 }
 
 .result-item { border: 1px solid var(--border); border-radius: 10px; padding: 12px 14px; margin-bottom: 10px; cursor: pointer; }

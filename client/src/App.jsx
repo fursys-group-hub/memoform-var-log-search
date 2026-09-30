@@ -1,4 +1,4 @@
-import { NavLink, Route, Routes } from 'react-router-dom';
+import { NavLink, Route, Routes, useNavigate } from 'react-router-dom';
 import Dashboard from './pages/Dashboard.jsx';
 import Recipes from './pages/Recipes.jsx';
 import Production from './pages/Production.jsx';
@@ -9,6 +9,8 @@ import Settings from './pages/Settings.jsx';
 import QuickEntry from './pages/QuickEntry.jsx';
 import RecordHub from './pages/RecordHub.jsx';
 import More from './pages/More.jsx';
+import ConfirmDialog from './components/ConfirmDialog.jsx';
+import { DirtyGuardProvider, useDirtyGuard } from './lib/dirtyGuard.jsx';
 
 const SIDEBAR_NAV = [
   { to: '/', label: '대시보드', end: true },
@@ -28,7 +30,22 @@ const BOTTOM_NAV = [
   { to: '/more', label: '더보기', icon: '⋯' },
 ];
 
-export default function App() {
+// 미저장 변경이 있는 화면에서 다른 메뉴로 빠져나가려 하면 가로채 확인한다.
+function GuardedNavLink({ to, end, className, children }) {
+  const navigate = useNavigate();
+  const guard = useDirtyGuard();
+  return (
+    <NavLink
+      to={to} end={end} className={className}
+      onClick={(e) => { e.preventDefault(); guard.guardedNavigate(to, navigate); }}
+    >
+      {children}
+    </NavLink>
+  );
+}
+
+function Shell() {
+  const guard = useDirtyGuard();
   return (
     <div className="app-shell">
       <aside className="sidebar">
@@ -41,9 +58,9 @@ export default function App() {
         </div>
         <nav className="nav">
           {SIDEBAR_NAV.map((item) => (
-            <NavLink key={item.to} to={item.to} end={item.end} className={({ isActive }) => `nav-link${isActive ? ' active' : ''}`}>
+            <GuardedNavLink key={item.to} to={item.to} end={item.end} className={({ isActive }) => `nav-link${isActive ? ' active' : ''}`}>
               {item.label}
-            </NavLink>
+            </GuardedNavLink>
           ))}
         </nav>
       </aside>
@@ -63,12 +80,29 @@ export default function App() {
       </main>
       <nav className="bottom-nav">
         {BOTTOM_NAV.map((item) => (
-          <NavLink key={item.to} to={item.to} end={item.end} className={({ isActive }) => `bottom-nav-link${isActive ? ' active' : ''}`}>
+          <GuardedNavLink key={item.to} to={item.to} end={item.end} className={({ isActive }) => `bottom-nav-link${isActive ? ' active' : ''}`}>
             <span className="bottom-nav-icon" aria-hidden="true">{item.icon}</span>
             <span>{item.label}</span>
-          </NavLink>
+          </GuardedNavLink>
         ))}
       </nav>
+      <ConfirmDialog
+        open={!!guard.pending}
+        title="작성 중인 내용이 있습니다"
+        message="변경한 내용이 저장되지 않았습니다. 다른 메뉴로 이동하면 내용이 사라집니다."
+        continueLabel="계속 작성"
+        discardLabel="이동"
+        onContinue={guard.cancelLeave}
+        onDiscard={guard.confirmLeave}
+      />
     </div>
+  );
+}
+
+export default function App() {
+  return (
+    <DirtyGuardProvider>
+      <Shell />
+    </DirtyGuardProvider>
   );
 }

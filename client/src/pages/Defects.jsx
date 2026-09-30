@@ -4,6 +4,7 @@ import { api } from '../api/client.js';
 import ResponsiveTable from '../components/ResponsiveTable.jsx';
 import ConfirmDialog from '../components/ConfirmDialog.jsx';
 import { isDirty } from '../lib/dirty.js';
+import { todayLocal } from '../lib/date.js';
 
 const emptyFilters = { product_type: '', from: '', to: '', defect_type_id: '', status: '', material: '', variable_key: '', value_scope: 'production', variable_value: '', q: '' };
 
@@ -15,10 +16,15 @@ const STATUS_OPTIONS = [
 const statusLabel = (v) => STATUS_OPTIONS.find((s) => s.value === v)?.label || v;
 
 const emptyForm = {
-  occurred_at: new Date().toISOString().slice(0, 10), product_type: '', production_id: '', defect_type_id: '',
+  occurred_at: todayLocal(), product_type: '', production_id: '', defect_type_id: '',
   description: '', condition_note: '', cause: '', action_taken: '', result_after: '', status: 'in_progress', author: '', note: '',
-  variable_changes: [{ variable_key: '', before_value: '', after_value: '' }],
+  variable_changes: [{ display: '', before_value: '', after_value: '' }],
 };
+
+// 한글 이름 입력 후 목록에 없으면 내부 키를 자동 제안한다(공백->밑줄). 불량유형 키 생성과 동일한 방식.
+function suggestKey(label) {
+  return label.trim().replace(/\s+/g, '_');
+}
 
 export default function Defects() {
   const [searchParams] = useSearchParams();
@@ -34,14 +40,18 @@ export default function Defects() {
   const [error, setError] = useState('');
   const [saving, setSaving] = useState(false);
   const [confirmClose, setConfirmClose] = useState(false);
+  const [confirmDelete, setConfirmDelete] = useState(null);
+  const [resultsLoading, setResultsLoading] = useState(true);
   const initialRef = useRef(null);
 
   function resetFilters() { setFilters({ ...emptyFilters }); }
 
   function loadTypes() { api.get('/defects/types').then(setTypes).catch(() => {}); }
   function search() {
-    const params = new URLSearchParams(Object.fromEntries(Object.entries(filters).filter(([, v]) => v)));
-    api.get(`/defects?${params.toString()}`).then(setResults).catch((e) => setError(e.message));
+    setResultsLoading(true);
+    const sendFilters = { ...filters, variable_key: labelToKey[filters.variable_key.trim()] || filters.variable_key.trim() };
+    const params = new URLSearchParams(Object.fromEntries(Object.entries(sendFilters).filter(([, v]) => v)));
+    api.get(`/defects?${params.toString()}`).then(setResults).catch((e) => setError(e.message)).finally(() => setResultsLoading(false));
   }
 
   useEffect(() => { loadTypes(); search(); }, []);
@@ -70,6 +80,7 @@ export default function Defects() {
   }, [searchParams]);
 
   const varLabelByKey = Object.fromEntries(varDefs.map((v) => [v.variable_key, v.label]));
+  const labelToKey = Object.fromEntries(varKeys.map((k) => [varLabelByKey[k] || k, k]));
 
   function openNew() { const form = { ...emptyForm }; initialRef.current = form; setEditing(form); }
 
@@ -94,7 +105,9 @@ export default function Defects() {
       status: d.status || 'in_progress',
       author: d.author || '',
       note: d.note || '',
-      variable_changes: d.variable_changes.length ? d.variable_changes.map((v) => ({ variable_key: v.variable_key, before_value: v.before_value || '', after_value: v.after_value || '' })) : [{ variable_key: '', before_value: '', after_value: '' }],
+      variable_changes: d.variable_changes.length
+        ? d.variable_changes.map((v) => ({ display: varLabelByKey[v.variable_key] || v.variable_key, before_value: v.before_value || '', after_value: v.after_value || '' }))
+        : [{ display: '', before_value: '', after_value: '' }],
     };
     initialRef.current = form;
     setEditing(form);
@@ -113,7 +126,7 @@ export default function Defects() {
       return { ...e, variable_changes: rows };
     });
   }
-  function addChangeRow() { setEditing((e) => ({ ...e, variable_changes: [...e.variable_changes, { variable_key: '', before_value: '', after_value: '' }] })); }
+  function addChangeRow() { setEditing((e) => ({ ...e, variable_changes: [...e.variable_changes, { display: '', before_value: '', after_value: '' }] })); }
   function removeChangeRow(idx) { setEditing((e) => ({ ...e, variable_changes: e.variable_changes.filter((_, i) => i !== idx) })); }
 
   async function addType() {
@@ -126,7 +139,12 @@ export default function Defects() {
 
   async function save() {
     if (!editing.occurred_at) { setError('발생일을 입력하세요.'); return; }
-    const payload = { ...editing, variable_changes: editing.variable_changes.filter((c) => c.variable_key) };
+    const payload = {
+      ...editing,
+      variable_changes: editing.variable_changes
+        .filter((c) => c.display.trim())
+        .map((c) => ({ variable_key: labelToKey[c.display.trim()] || suggestKey(c.display), before_value: c.before_value, after_value: c.after_value })),
+    };
     setSaving(true);
     try {
       if (editing.id) await api.put(`/defects/${editing.id}`, payload);
@@ -137,9 +155,10 @@ export default function Defects() {
     } catch (e) { setError(e.message); } finally { setSaving(false); }
   }
 
-  async function remove(id) {
-    if (!confirm('이 기록을 삭제할까요?')) return;
-    await api.del(`/defects/${id}`);
+  async function doRemove() {
+    const row = confirmDelete;
+    setConfirmDelete(null);
+    await api.del(`/defects/${row.id}`);
     search();
   }
 
@@ -153,7 +172,7 @@ export default function Defects() {
     { key: 'actions', label: '', render: (r) => (
       <span style={{ display: 'flex', gap: 6 }}>
         <button className="btn-ghost" onClick={(e) => { e.stopPropagation(); openEdit(r); }}>수정</button>
-        <button className="btn-danger" onClick={(e) => { e.stopPropagation(); remove(r.id); }}>삭제</button>
+        <button className="btn-danger" onClick={(e) => { e.stopPropagation(); setConfirmDelete(r); }}>삭제</button>
       </span>
     ) },
   ];
@@ -189,11 +208,11 @@ export default function Defects() {
               <input type="date" aria-label="종료일" value={filters.to} onChange={(e) => setFilters((f) => ({ ...f, to: e.target.value }))} />
             </div>
           </div>
-          <div className="field"><label>변수(직접 입력한 변경 변수 포함)</label>
+          <div className="field"><label>변수(한글 이름, 직접 입력한 변경 변수 포함)</label>
             <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
-              <input list="all-var-keys" placeholder="변수명" value={filters.variable_key} onChange={(e) => setFilters((f) => ({ ...f, variable_key: e.target.value }))} />
+              <input list="all-var-keys" placeholder="변수 이름" value={filters.variable_key} onChange={(e) => setFilters((f) => ({ ...f, variable_key: e.target.value }))} />
               <datalist id="all-var-keys">
-                {varKeys.map((k) => <option key={k} value={k}>{varLabelByKey[k] || k}</option>)}
+                {varKeys.map((k) => <option key={k} value={varLabelByKey[k] || k} />)}
               </datalist>
               <select value={filters.value_scope} onChange={(e) => setFilters((f) => ({ ...f, value_scope: e.target.value }))}>
                 <option value="production">생산조건 값</option>
@@ -211,10 +230,12 @@ export default function Defects() {
       </div>
 
       <div className="card">
-        <ResponsiveTable
-          columns={columns} rows={results} rowKey={(r) => r.id} onRowClick={openDetail}
-          emptyText="조건에 맞는 불량 대응 기록이 없습니다. [+ 새 기록] 버튼으로 등록하거나 조건을 줄여보세요."
-        />
+        {resultsLoading ? <p className="empty">불러오는 중…</p> : (
+          <ResponsiveTable
+            columns={columns} rows={results} rowKey={(r) => r.id} onRowClick={openDetail}
+            emptyText="조건에 맞는 불량 대응 기록이 없습니다. [+ 새 기록] 버튼으로 등록하거나 조건을 줄여보세요."
+          />
+        )}
       </div>
 
       {editing && (
@@ -258,20 +279,27 @@ export default function Defects() {
             <div className="field"><label>원인 추정</label><textarea rows={2} value={editing.cause} onChange={(e) => updateField('cause', e.target.value)} /></div>
             <div className="field"><label>대응/조치 내용</label><textarea rows={2} value={editing.action_taken} onChange={(e) => updateField('action_taken', e.target.value)} /></div>
 
-            <label>변경한 변수 (변경 전 / 후)</label>
+            <label>변경한 변수 (변경 전 / 후) - 한글 이름으로 선택하세요</label>
             <datalist id="defect-var-options">
-              {varKeys.map((k) => <option key={k} value={k}>{varLabelByKey[k] || k}</option>)}
+              {varKeys.map((k) => <option key={k} value={varLabelByKey[k] || k} />)}
             </datalist>
-            {editing.variable_changes.map((c, idx) => (
-              <div className="material-row" key={idx}>
-                <input list="defect-var-options" placeholder="변수명" aria-label={`변경 변수명 ${idx + 1}`} value={c.variable_key} onChange={(e) => updateChange(idx, 'variable_key', e.target.value)} />
-                <input placeholder="변경 전" aria-label={`변경 전 값 ${idx + 1}`} value={c.before_value} onChange={(e) => updateChange(idx, 'before_value', e.target.value)} />
-                <input placeholder="변경 후" aria-label={`변경 후 값 ${idx + 1}`} value={c.after_value} onChange={(e) => updateChange(idx, 'after_value', e.target.value)} />
-                <button className="btn-danger" onClick={() => removeChangeRow(idx)}>x</button>
-              </div>
-            ))}
+            {editing.variable_changes.map((c, idx) => {
+              const trimmed = c.display.trim();
+              const isNew = trimmed && !labelToKey[trimmed];
+              return (
+                <div key={idx}>
+                  <div className="material-row">
+                    <input list="defect-var-options" placeholder="변수 이름(한글)" aria-label={`변경 변수명 ${idx + 1}`} value={c.display} onChange={(e) => updateChange(idx, 'display', e.target.value)} />
+                    <input placeholder="변경 전" aria-label={`변경 전 값 ${idx + 1}`} value={c.before_value} onChange={(e) => updateChange(idx, 'before_value', e.target.value)} />
+                    <input placeholder="변경 후" aria-label={`변경 후 값 ${idx + 1}`} value={c.after_value} onChange={(e) => updateChange(idx, 'after_value', e.target.value)} />
+                    <button className="btn-danger" onClick={() => removeChangeRow(idx)}>x</button>
+                  </div>
+                  {isNew && <div className="hint-text" style={{ marginTop: -4 }}>목록에 없는 이름입니다 - 저장 시 새 변수로 자동 등록됩니다 (내부 키: {suggestKey(trimmed)}).</div>}
+                </div>
+              );
+            })}
             <button className="btn-ghost" onClick={addChangeRow}>+ 변수 추가</button>
-            <p className="hint-text">변수명은 내부 식별자(영문 key)입니다. 목록에 없는 이름을 입력하면 새 변수로 자동 등록됩니다. 예: room_temp_c</p>
+            <p className="hint-text">변수 이름은 한글로 선택/입력하고, 영문 key는 내부 식별자로만 자동 연결됩니다.</p>
 
             <div className="field" style={{ marginTop: 12 }}><label>조치 후 결과</label><textarea rows={2} value={editing.result_after} onChange={(e) => updateField('result_after', e.target.value)} /></div>
             <div className="grid grid-2">
@@ -299,6 +327,14 @@ export default function Defects() {
         message="변경한 내용이 저장되지 않았습니다. 계속 작성하시겠습니까?"
         onContinue={() => setConfirmClose(false)}
         onDiscard={() => { setConfirmClose(false); setEditing(null); }}
+      />
+      <ConfirmDialog
+        open={!!confirmDelete}
+        title="불량 대응 기록 삭제"
+        message="이 기록을 삭제할까요? 이 작업은 되돌릴 수 없습니다."
+        continueLabel="취소" discardLabel="삭제"
+        onContinue={() => setConfirmDelete(null)}
+        onDiscard={doRemove}
       />
 
       {detail && (

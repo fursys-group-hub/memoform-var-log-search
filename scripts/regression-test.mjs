@@ -234,6 +234,45 @@ async function main() {
 
   await api('DELETE', `/production/${specimenId}`);
 
+  // ---------- 설정 검증/자동저장 안정화 ----------
+  // 실제로 행이 생성되면 삭제 API가 없으므로, 여기서는 "거부되어 아무 것도 만들어지지 않는" 경로만 검증한다.
+  r = await api('POST', '/settings/similarity', { variable_key: 'polyol_kg', label: '중복테스트', weight: 1 });
+  check('검색 중요도: 이미 쓰는 키로 등록 시 거부(중복 방지)', r.status === 400, JSON.stringify(r.json));
+
+  r = await api('POST', '/settings/similarity', { variable_key: 'test_qa_should_not_be_created', label: '테스트', weight: 1, min_value: 100, max_value: 0 });
+  check('검색 중요도: 최소>최대 값으로 등록 시 거부(재현된 버그 수정 확인)', r.status === 400, JSON.stringify(r.json));
+
+  r = await api('POST', '/settings/similarity', { variable_key: 'test_qa_should_not_be_created2', label: '   ', weight: 1 });
+  check('검색 중요도: 공백만 있는 이름은 거부', r.status === 400, JSON.stringify(r.json));
+
+  r = await api('POST', '/settings/quality-items', { key: 'density', label: '중복테스트', data_type: 'number' });
+  check('품질항목: 이미 쓰는 키로 등록 시 거부(중복 방지)', r.status === 400, JSON.stringify(r.json));
+
+  // 최소/최대를 한 번의 요청으로 같이 보냈을 때 둘 다 정확히 반영되는지(연속 편집 경쟁 수정의 핵심 경로)
+  const settingsBefore = (await api('GET', '/settings/similarity')).json;
+  const humiditySetting2 = settingsBefore.find((s) => s.variable_key === 'humidity_pct');
+  r = await api('PUT', `/settings/similarity/${humiditySetting2.id}`, { label: humiditySetting2.label, unit: humiditySetting2.unit, weight: humiditySetting2.weight, is_enabled: 1, min_value: 3, max_value: 97 });
+  check('검색 중요도: 최소/최대 동시 적용 성공', r.status === 200, JSON.stringify(r.json));
+  r = await api('GET', '/settings/similarity');
+  const humidityAfter = r.json.find((s) => s.variable_key === 'humidity_pct');
+  check('검색 중요도: 재조회 시 최소/최대 값이 모두 유지됨', humidityAfter.min_value === 3 && humidityAfter.max_value === 97, JSON.stringify(humidityAfter));
+  // 원상 복구
+  await api('PUT', `/settings/similarity/${humiditySetting2.id}`, { label: humiditySetting2.label, unit: humiditySetting2.unit, weight: humiditySetting2.weight, is_enabled: 1, min_value: 0, max_value: 100 });
+
+  // 사용 중지해도 과거 기록/검색 연결은 보존되는지
+  const disableCheckProd = await api('POST', '/production', { production_date: '2026-09-01', product_type: 'TEST_QA', lot: 'TEST_QA_DISABLE_CHECK' });
+  const disableCheckProdId = disableCheckProd.json.id;
+  await api('PUT', `/quality/${disableCheckProdId}`, { inspected_at: '2026-09-01', results: { density: 55 } });
+  const qualityItems = (await api('GET', '/settings/quality-items')).json;
+  const densityItem = qualityItems.find((i) => i.key === 'density');
+  await api('PUT', `/settings/quality-items/${densityItem.id}`, { label: densityItem.label, unit: densityItem.unit, data_type: densityItem.data_type, is_active: 0, min_value: densityItem.min_value, max_value: densityItem.max_value });
+  r = await api('GET', `/quality/${disableCheckProdId}`);
+  check('품질항목 사용중지 후에도 과거 검사값은 그대로 조회됨', Array.isArray(r.json) && r.json.some((x) => x.item_key === 'density' && x.value_number === 55), JSON.stringify(r.json));
+  // 원상 복구
+  await api('PUT', `/settings/quality-items/${densityItem.id}`, { label: densityItem.label, unit: densityItem.unit, data_type: densityItem.data_type, is_active: 1, min_value: densityItem.min_value, max_value: densityItem.max_value });
+  await api('PUT', `/quality/${disableCheckProdId}`, { results: {} });
+  await api('DELETE', `/production/${disableCheckProdId}`);
+
   // ---------- 정리: TEST_QA_* 로 식별되는 데이터만 삭제 ----------
   await api('DELETE', `/defects/${defectId}`);
   await api('PUT', `/quality/${winterId}`, { results: {} }); // quality_results 비우기(전용 삭제 API 없음)

@@ -19,11 +19,14 @@ export default function Recipes() {
   const [saving, setSaving] = useState(false);
   const [loadingEdit, setLoadingEdit] = useState(false);
   const [confirmClose, setConfirmClose] = useState(false);
+  const [confirmDelete, setConfirmDelete] = useState(null);
+  const [listLoading, setListLoading] = useState(true);
   const editRequestRef = useRef(0);
   const initialRef = useRef(null);
 
   function load() {
-    api.get(`/recipes${q ? `?q=${encodeURIComponent(q)}` : ''}`).then(setRecipes).catch((e) => setError(e.message));
+    setListLoading(true);
+    api.get(`/recipes${q ? `?q=${encodeURIComponent(q)}` : ''}`).then(setRecipes).catch((e) => setError(e.message)).finally(() => setListLoading(false));
   }
   function loadMaterials() {
     api.get('/materials?order=recent').then(setMaterials).catch(() => {});
@@ -133,11 +136,6 @@ export default function Recipes() {
     });
   }
 
-  const totalLines = useMemo(() => {
-    if (!editing) return [];
-    return sumByUnit(editing.materials.filter((m) => m.name.trim() && m.amount !== ''));
-  }, [editing]);
-
   const amountErrors = useMemo(() => {
     if (!editing) return {};
     const errs = {};
@@ -148,6 +146,13 @@ export default function Recipes() {
     });
     return errs;
   }, [editing]);
+
+  // 오류가 있는 행(예: 음수)은 총량에서 제외한다 - 저장은 어차피 막히지만, 합계가 잘못된 값을 그대로
+  // 보여주면(-1kg가 합산되는 등) 오해를 준다.
+  const totalLines = useMemo(() => {
+    if (!editing) return [];
+    return sumByUnit(editing.materials.filter((m, idx) => m.name.trim() && m.amount !== '' && !amountErrors[idx]));
+  }, [editing, amountErrors]);
 
   const densityError = editing ? validateField('recipe.target_density', editing.target_density) : null;
   const hardnessError = editing ? validateField('recipe.target_hardness', editing.target_hardness) : null;
@@ -178,14 +183,19 @@ export default function Recipes() {
     }
   }
 
-  async function remove(id) {
-    let msg = '이 레시피를 비활성화할까요?';
+  async function requestRemove(row) {
+    let message = `'${row.name}' 레시피를 비활성화할까요? 사용중지된 레시피는 설정에서 다시 켤 수 있습니다(복구 가능).`;
     try {
-      const impact = await api.get(`/recipes/${id}/impact`);
-      if (impact.production_count > 0) msg = `이 레시피를 사용한 생산기록이 ${impact.production_count}건 있습니다. 비활성화해도 과거 기록은 유지됩니다. 계속할까요?`;
+      const impact = await api.get(`/recipes/${row.id}/impact`);
+      if (impact.production_count > 0) message = `'${row.name}' 레시피를 사용한 생산기록이 ${impact.production_count}건 있습니다. 비활성화해도 과거 기록은 그대로 유지되며, 언제든 다시 켤 수 있습니다. 계속할까요?`;
     } catch {}
-    if (!confirm(msg)) return;
-    await api.del(`/recipes/${id}`);
+    setConfirmDelete({ row, message });
+  }
+
+  async function doRemove() {
+    const { row } = confirmDelete;
+    setConfirmDelete(null);
+    await api.del(`/recipes/${row.id}`);
     load();
   }
 
@@ -199,7 +209,7 @@ export default function Recipes() {
       <span style={{ display: 'flex', gap: 6 }}>
         <button className="btn-ghost" onClick={(e) => { e.stopPropagation(); copyRow(r); }}>복사</button>
         <button className="btn-ghost" onClick={(e) => { e.stopPropagation(); openEdit(r); }}>수정</button>
-        <button className="btn-danger" onClick={(e) => { e.stopPropagation(); remove(r.id); }}>삭제</button>
+        <button className="btn-danger" onClick={(e) => { e.stopPropagation(); requestRemove(r); }}>삭제</button>
       </span>
     ) },
   ];
@@ -217,10 +227,12 @@ export default function Recipes() {
         <button className="btn-primary" onClick={openNew}>+ 새 레시피</button>
       </div>
       <div className="card">
-        <ResponsiveTable
-          columns={columns} rows={recipes} rowKey={(r) => r.id} onRowClick={openEdit}
-          emptyText="아직 레시피가 없습니다. 위 [+ 새 레시피] 버튼으로 첫 레시피를 등록하세요."
-        />
+        {listLoading ? <p className="empty">불러오는 중…</p> : (
+          <ResponsiveTable
+            columns={columns} rows={recipes} rowKey={(r) => r.id} onRowClick={openEdit}
+            emptyText="아직 레시피가 없습니다. 위 [+ 새 레시피] 버튼으로 첫 레시피를 등록하세요."
+          />
+        )}
       </div>
 
       {loadingEdit && !editing && (
@@ -290,8 +302,8 @@ export default function Recipes() {
               </div>
             ))}
             <p style={{ fontSize: 12, color: 'var(--text-muted)' }}>목록에 없는 원료명을 입력하면 저장 시 원료 목록에 자동으로 등록됩니다.</p>
-            <div style={{ textAlign: 'right', fontSize: 13, color: 'var(--text-muted)', marginBottom: 12 }}>
-              총량: {totalLines.length ? totalLines.join(' + ') : '0'}
+            <div style={{ textAlign: 'right', fontSize: 13, color: Object.keys(amountErrors).length ? 'var(--danger)' : 'var(--text-muted)', marginBottom: 12 }}>
+              {Object.keys(amountErrors).length ? '총량: 입력값 확인 필요 (오류 있는 원료 제외)' : `총량: ${totalLines.length ? totalLines.join(' + ') : '0'}`}
             </div>
 
             <div className="modal-actions sticky">
@@ -308,6 +320,14 @@ export default function Recipes() {
         message="변경한 내용이 저장되지 않았습니다. 계속 작성하시겠습니까?"
         onContinue={() => setConfirmClose(false)}
         onDiscard={() => { setConfirmClose(false); setEditing(null); }}
+      />
+      <ConfirmDialog
+        open={!!confirmDelete}
+        title="레시피 비활성화"
+        message={confirmDelete?.message || ''}
+        continueLabel="취소" discardLabel="비활성화"
+        onContinue={() => setConfirmDelete(null)}
+        onDiscard={doRemove}
       />
     </div>
   );

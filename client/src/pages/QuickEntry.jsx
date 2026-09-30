@@ -3,14 +3,16 @@ import { useNavigate } from 'react-router-dom';
 import { api } from '../api/client.js';
 import ConfirmDialog from '../components/ConfirmDialog.jsx';
 import { isDirty } from '../lib/dirty.js';
+import { useDirtyGuard } from '../lib/dirtyGuard.jsx';
 import { sumByUnit, validateAmount } from '../lib/units.js';
 import { ROLE_SUGGESTIONS, polyolMdiMismatch } from '../lib/foam.js';
 import { validateNumber } from '../../../shared/validation.js';
+import { todayLocal, daysAgoLocal } from '../lib/date.js';
 
 // 현장 측정값: 이전 값을 자동으로 들고 오지 않는다(항상 미측정=빈값으로 시작).
 const ALWAYS_BLANK_KEYS = ['room_temp_c', 'humidity_pct', 'mdi_temp_c', 'pol_temp_c'];
 const emptyRow = () => ({ material_id: '', name: '', amount: '', unit: '', role: '' });
-const today = () => new Date().toISOString().slice(0, 10);
+const today = todayLocal;
 
 function emptyForm() {
   return {
@@ -25,6 +27,7 @@ function toFormMaterials(list) {
 
 export default function QuickEntry() {
   const navigate = useNavigate();
+  const guard = useDirtyGuard();
   const [form, setForm] = useState(emptyForm);
   const [mode, setMode] = useState('idle'); // idle(레시피 미확정) | baseline | modify
   const [recipeCandidates, setRecipeCandidates] = useState(null); // null=미조회, []=없음, [..]=후보
@@ -55,6 +58,9 @@ export default function QuickEntry() {
 
   function snapshot() { return JSON.stringify({ form, mode, materials }); }
   function isFormDirty() { return isDirty(initialRef.current, snapshot()); }
+
+  useEffect(() => { guard.setDirty(isFormDirty()); }, [form, mode, materials]);
+  useEffect(() => () => guard.setDirty(false), []); // 화면을 떠나면 해제
 
   function resetAll(reused) {
     const base = emptyForm();
@@ -159,8 +165,8 @@ export default function QuickEntry() {
     if (copyFilter.product_type) params.set('product_type', copyFilter.product_type);
     if (copyFilter.q) params.set('q', copyFilter.q);
     if (copyFilter.period === 'today') params.set('from', today());
-    if (copyFilter.period === '7d') { const d = new Date(); d.setDate(d.getDate() - 7); params.set('from', d.toISOString().slice(0, 10)); }
-    if (copyFilter.period === '30d') { const d = new Date(); d.setDate(d.getDate() - 30); params.set('from', d.toISOString().slice(0, 10)); }
+    if (copyFilter.period === '7d') params.set('from', daysAgoLocal(7));
+    if (copyFilter.period === '30d') params.set('from', daysAgoLocal(30));
     params.set('limit', '30');
     const rs = await api.get(`/production?${params.toString()}`);
     setCopyResults(rs);
@@ -175,12 +181,15 @@ export default function QuickEntry() {
     if (detail.recipe_id) { const r = await api.get(`/recipes/${detail.recipe_id}`); setRecipeDetail(r); }
   }
 
-  const totalLines = useMemo(() => sumByUnit(materials.filter((m) => m.name.trim() && m.amount !== '')), [materials]);
   const amountErrors = useMemo(() => {
     const errs = {};
     materials.forEach((m, idx) => { if (!m.name.trim()) return; const err = validateAmount(m.amount); if (err) errs[idx] = err; });
     return errs;
   }, [materials]);
+  const totalLines = useMemo(
+    () => sumByUnit(materials.filter((m, idx) => m.name.trim() && m.amount !== '' && !amountErrors[idx])),
+    [materials, amountErrors]
+  );
   const varErrors = useMemo(() => {
     const errs = {};
     for (const v of varDefs) { const err = validateNumber(form.variables[v.variable_key], { min: v.min_value, max: v.max_value, label: v.label }); if (err) errs[v.variable_key] = err; }
@@ -371,7 +380,9 @@ export default function QuickEntry() {
                 )}
               </div>
             ))}
-            <div className="hint-text" style={{ textAlign: 'right' }}>총량: {totalLines.length ? totalLines.join(' + ') : '0'}</div>
+            <div className="hint-text" style={{ textAlign: 'right', color: Object.keys(amountErrors).length ? 'var(--danger)' : undefined }}>
+              {Object.keys(amountErrors).length ? '총량: 입력값 확인 필요 (오류 있는 원료 제외)' : `총량: ${totalLines.length ? totalLines.join(' + ') : '0'}`}
+            </div>
 
             <button className="btn-ghost" onClick={() => setShowDetail((s) => !s)}>{showDetail ? '상세 입력 닫기' : '상세 입력 (역할·추가 변수)'}</button>
 
@@ -433,7 +444,7 @@ export default function QuickEntry() {
       </div>
 
       {mode !== 'idle' && (
-        <div className="modal-actions sticky" style={{ position: 'sticky', bottom: 0 }}>
+        <div className="page-actions">
           <button className="btn-ghost" onClick={() => requestLeave(() => resetAll())} disabled={saving}>취소</button>
           <button className="btn-primary" onClick={() => save(false)} disabled={saving}>{saving ? '저장 중…' : '저장'}</button>
           <button className="btn-ghost" onClick={() => save(true)} disabled={saving}>저장 후 다음 시편</button>
