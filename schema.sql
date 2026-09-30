@@ -1,0 +1,122 @@
+-- FoamNote schema
+-- 주의: 이 파일에는 실제 배합량/액비 값을 절대 포함하지 않는다.
+-- materials/recipe_materials는 스키마만 정의하며 데이터는 앱에서 사용자가 직접 입력한다.
+
+CREATE TABLE IF NOT EXISTS recipes (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  name TEXT NOT NULL,
+  product_type TEXT,
+  category TEXT,
+  target_density REAL,
+  target_hardness REAL,
+  version_label TEXT,
+  note TEXT,
+  is_active INTEGER NOT NULL DEFAULT 1,
+  created_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ','now')),
+  updated_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ','now'))
+);
+
+CREATE TABLE IF NOT EXISTS materials (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  name TEXT NOT NULL UNIQUE,
+  code TEXT,
+  unit TEXT NOT NULL DEFAULT 'kg',
+  is_active INTEGER NOT NULL DEFAULT 1,
+  created_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ','now'))
+);
+
+-- 대외비: amount는 사용자가 앱에서 입력한 값만 저장한다.
+CREATE TABLE IF NOT EXISTS recipe_materials (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  recipe_id INTEGER NOT NULL REFERENCES recipes(id) ON DELETE CASCADE,
+  material_id INTEGER NOT NULL REFERENCES materials(id),
+  amount REAL NOT NULL,
+  seq INTEGER NOT NULL DEFAULT 0,
+  UNIQUE(recipe_id, material_id)
+);
+
+CREATE TABLE IF NOT EXISTS production_records (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  production_date TEXT NOT NULL,
+  product_type TEXT,
+  recipe_id INTEGER REFERENCES recipes(id),
+  recipe_name_snapshot TEXT,
+  size TEXT,
+  lot TEXT,
+  worker TEXT,
+  note TEXT,
+  created_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ','now')),
+  updated_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ','now'))
+);
+CREATE INDEX IF NOT EXISTS idx_production_date ON production_records(production_date);
+
+-- 생산 시 실측 변수 (EAV, 향후 항목 추가 시 마이그레이션 불필요)
+CREATE TABLE IF NOT EXISTS production_variables (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  production_id INTEGER NOT NULL REFERENCES production_records(id) ON DELETE CASCADE,
+  variable_key TEXT NOT NULL,
+  value_number REAL,
+  value_text TEXT,
+  UNIQUE(production_id, variable_key)
+);
+CREATE INDEX IF NOT EXISTS idx_prodvar_key ON production_variables(variable_key);
+
+-- 품질검사 항목 카탈로그 (확장 가능)
+CREATE TABLE IF NOT EXISTS quality_items (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  key TEXT NOT NULL UNIQUE,
+  label TEXT NOT NULL,
+  unit TEXT,
+  data_type TEXT NOT NULL DEFAULT 'number',
+  sort_order INTEGER NOT NULL DEFAULT 0,
+  is_active INTEGER NOT NULL DEFAULT 1
+);
+
+CREATE TABLE IF NOT EXISTS quality_results (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  production_id INTEGER NOT NULL REFERENCES production_records(id) ON DELETE CASCADE,
+  quality_item_id INTEGER NOT NULL REFERENCES quality_items(id),
+  value_number REAL,
+  value_text TEXT,
+  inspected_at TEXT,
+  inspector TEXT,
+  note TEXT,
+  created_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ','now')),
+  UNIQUE(production_id, quality_item_id)
+);
+
+-- 유사조건 검색 가중치 + 생산변수 카탈로그(키/라벨/단위) 겸용
+CREATE TABLE IF NOT EXISTS similarity_settings (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  variable_key TEXT NOT NULL UNIQUE,
+  label TEXT NOT NULL,
+  unit TEXT,
+  weight REAL NOT NULL DEFAULT 1,
+  is_enabled INTEGER NOT NULL DEFAULT 1,
+  sort_order INTEGER NOT NULL DEFAULT 0
+);
+
+-- 초기 시드: 품질항목/변수카탈로그 이름만 (실제 수치 데이터 없음)
+INSERT OR IGNORE INTO quality_items (key, label, unit, data_type, sort_order) VALUES
+  ('density', '밀도', 'kg/m3', 'number', 1),
+  ('hardness', '경도', NULL, 'number', 2),
+  ('sag_factor', 'Sag Factor', NULL, 'number', 3),
+  ('tensile', '인장', NULL, 'number', 4),
+  ('tear', '인열', NULL, 'number', 5),
+  ('elongation', '연신율', '%', 'number', 6),
+  ('appearance', '외관', NULL, 'text', 7),
+  ('shrinkage', '수축', NULL, 'text', 8),
+  ('bubble', '기포', NULL, 'text', 9),
+  ('tearing', '찢어짐', NULL, 'text', 10),
+  ('foreign_matter', '이물질', NULL, 'text', 11),
+  ('pass_fail', '합불판정', NULL, 'pass_fail', 12);
+
+INSERT OR IGNORE INTO similarity_settings (variable_key, label, unit, weight, sort_order) VALUES
+  ('polyol_kg', 'Polyol', 'kg', 1, 1),
+  ('mdi_kg', 'MDI', 'kg', 1, 2),
+  ('liquid_ratio', '액비', NULL, 1, 3),
+  ('material_temp_c', '원료온도', 'C', 1, 4),
+  ('room_temp_c', '실내온도', 'C', 1, 5),
+  ('humidity_pct', '습도', '%', 1, 6),
+  ('mold_temp_c', '몰드온도', 'C', 1, 7),
+  ('rise_height_mm', '발포높이', 'mm', 1, 8);

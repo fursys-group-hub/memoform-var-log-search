@@ -1,0 +1,22 @@
+{
+  "name": "foamnote-app",
+  "private": true,
+  "version": "0.1.0",
+  "scripts": {
+    "dev:client": "npm run dev --workspace=client",
+    "build": "npm run build --workspace=client",
+    "dev": "npm run build --workspace=client && wrangler pages dev client/dist",
+    "deploy": "npm run build --workspace=client && wrangler pages deploy client/dist",
+    "db:local": "wrangler d1 execute DB --local --file=schema.sql",
+    "db:remote": "wrangler d1 execute DB --remote --file=schema.sql"
+  },
+  "workspaces": [
+    "client"
+  ],
+  "dependencies": {
+    "hono": "^4.12.27"
+  },
+  "devDependencies": {
+    "wrangler": "^4.107.0"
+  }
+}
