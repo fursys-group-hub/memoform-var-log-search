@@ -1,7 +1,11 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { useSearchParams } from 'react-router-dom';
 import { api } from '../api/client.js';
 import ResponsiveTable from '../components/ResponsiveTable.jsx';
+import ConfirmDialog from '../components/ConfirmDialog.jsx';
+import { isDirty } from '../lib/dirty.js';
+
+const emptyFilters = { product_type: '', from: '', to: '', defect_type_id: '', status: '', material: '', variable_key: '', value_scope: 'production', variable_value: '', q: '' };
 
 const STATUS_OPTIONS = [
   { value: 'in_progress', label: '진행 중' },
@@ -23,12 +27,16 @@ export default function Defects() {
   const [varKeys, setVarKeys] = useState([]);
   const [records, setRecords] = useState([]);
   const [results, setResults] = useState([]);
-  const [filters, setFilters] = useState({ product_type: '', from: '', to: '', defect_type_id: '', status: '', material: '', variable_key: '', value_scope: 'production', variable_value: '', q: '' });
+  const [filters, setFilters] = useState({ ...emptyFilters });
   const [editing, setEditing] = useState(null);
   const [detail, setDetail] = useState(null);
   const [newTypeLabel, setNewTypeLabel] = useState('');
   const [error, setError] = useState('');
   const [saving, setSaving] = useState(false);
+  const [confirmClose, setConfirmClose] = useState(false);
+  const initialRef = useRef(null);
+
+  function resetFilters() { setFilters({ ...emptyFilters }); }
 
   function loadTypes() { api.get('/defects/types').then(setTypes).catch(() => {}); }
   function search() {
@@ -50,22 +58,29 @@ export default function Defects() {
       const production = await api.get(`/production/${prodId}`).catch(() => null);
       const quality = await api.get(`/quality/${prodId}`).catch(() => []);
       const failed = quality.filter((q) => q.value_text === '불합격').map((q) => q.item_label);
-      setEditing({
+      const form = {
         ...emptyForm,
         product_type: production?.product_type || '',
         production_id: prodId,
         description: failed.length ? `품질검사 불합격: ${failed.join(', ')}` : '',
-      });
+      };
+      initialRef.current = form;
+      setEditing(form);
     })();
   }, [searchParams]);
 
   const varLabelByKey = Object.fromEntries(varDefs.map((v) => [v.variable_key, v.label]));
 
-  function openNew() { setEditing({ ...emptyForm }); }
+  function openNew() { const form = { ...emptyForm }; initialRef.current = form; setEditing(form); }
+
+  function requestClose() {
+    if (isDirty(initialRef.current, editing)) { setConfirmClose(true); return; }
+    setEditing(null);
+  }
 
   async function openEdit(row) {
     const d = await api.get(`/defects/${row.id}`);
-    setEditing({
+    const form = {
       id: d.id,
       occurred_at: d.occurred_at,
       product_type: d.product_type || '',
@@ -80,7 +95,9 @@ export default function Defects() {
       author: d.author || '',
       note: d.note || '',
       variable_changes: d.variable_changes.length ? d.variable_changes.map((v) => ({ variable_key: v.variable_key, before_value: v.before_value || '', after_value: v.after_value || '' })) : [{ variable_key: '', before_value: '', after_value: '' }],
-    });
+    };
+    initialRef.current = form;
+    setEditing(form);
   }
 
   async function openDetail(row) {
@@ -167,8 +184,9 @@ export default function Defects() {
           </div>
           <div className="field"><label>기간</label>
             <div style={{ display: 'flex', gap: 6 }}>
-              <input type="date" value={filters.from} onChange={(e) => setFilters((f) => ({ ...f, from: e.target.value }))} />
-              <input type="date" value={filters.to} onChange={(e) => setFilters((f) => ({ ...f, to: e.target.value }))} />
+              <input type="date" aria-label="시작일" value={filters.from} onChange={(e) => setFilters((f) => ({ ...f, from: e.target.value }))} />
+              <span style={{ alignSelf: 'center', fontSize: 12, color: 'var(--text-muted)' }}>~</span>
+              <input type="date" aria-label="종료일" value={filters.to} onChange={(e) => setFilters((f) => ({ ...f, to: e.target.value }))} />
             </div>
           </div>
           <div className="field"><label>변수(직접 입력한 변경 변수 포함)</label>
@@ -188,15 +206,19 @@ export default function Defects() {
           <div className="field"><label>조치/결과 검색</label><input value={filters.q} onChange={(e) => setFilters((f) => ({ ...f, q: e.target.value }))} /></div>
         </div>
         <button className="btn-primary" onClick={search}>검색</button>
+        <button className="btn-ghost" style={{ marginLeft: 8 }} onClick={resetFilters}>조건 초기화</button>
         <button className="btn-ghost" style={{ marginLeft: 8 }} onClick={openNew}>+ 새 기록</button>
       </div>
 
       <div className="card">
-        <ResponsiveTable columns={columns} rows={results} rowKey={(r) => r.id} onRowClick={openDetail} />
+        <ResponsiveTable
+          columns={columns} rows={results} rowKey={(r) => r.id} onRowClick={openDetail}
+          emptyText="조건에 맞는 불량 대응 기록이 없습니다. [+ 새 기록] 버튼으로 등록하거나 조건을 줄여보세요."
+        />
       </div>
 
       {editing && (
-        <div className="modal-backdrop" onClick={() => setEditing(null)}>
+        <div className="modal-backdrop" onClick={requestClose}>
           <div className="modal" onClick={(e) => e.stopPropagation()}>
             <h2>{editing.id ? '불량 대응 수정' : '새 불량 대응 기록'}</h2>
             <div className="grid grid-2">
@@ -242,13 +264,14 @@ export default function Defects() {
             </datalist>
             {editing.variable_changes.map((c, idx) => (
               <div className="material-row" key={idx}>
-                <input list="defect-var-options" placeholder="변수명" value={c.variable_key} onChange={(e) => updateChange(idx, 'variable_key', e.target.value)} />
-                <input placeholder="변경 전" value={c.before_value} onChange={(e) => updateChange(idx, 'before_value', e.target.value)} />
-                <input placeholder="변경 후" value={c.after_value} onChange={(e) => updateChange(idx, 'after_value', e.target.value)} />
+                <input list="defect-var-options" placeholder="변수명" aria-label={`변경 변수명 ${idx + 1}`} value={c.variable_key} onChange={(e) => updateChange(idx, 'variable_key', e.target.value)} />
+                <input placeholder="변경 전" aria-label={`변경 전 값 ${idx + 1}`} value={c.before_value} onChange={(e) => updateChange(idx, 'before_value', e.target.value)} />
+                <input placeholder="변경 후" aria-label={`변경 후 값 ${idx + 1}`} value={c.after_value} onChange={(e) => updateChange(idx, 'after_value', e.target.value)} />
                 <button className="btn-danger" onClick={() => removeChangeRow(idx)}>x</button>
               </div>
             ))}
             <button className="btn-ghost" onClick={addChangeRow}>+ 변수 추가</button>
+            <p className="hint-text">변수명은 내부 식별자(영문 key)입니다. 목록에 없는 이름을 입력하면 새 변수로 자동 등록됩니다. 예: room_temp_c</p>
 
             <div className="field" style={{ marginTop: 12 }}><label>조치 후 결과</label><textarea rows={2} value={editing.result_after} onChange={(e) => updateField('result_after', e.target.value)} /></div>
             <div className="grid grid-2">
@@ -263,12 +286,20 @@ export default function Defects() {
             </div>
 
             <div className="modal-actions sticky">
-              <button className="btn-ghost" onClick={() => setEditing(null)} disabled={saving}>취소</button>
+              <button className="btn-ghost" onClick={requestClose} disabled={saving}>취소</button>
               <button className="btn-primary" onClick={save} disabled={saving}>{saving ? '저장 중…' : '저장'}</button>
             </div>
           </div>
         </div>
       )}
+
+      <ConfirmDialog
+        open={confirmClose}
+        title="작성 중인 내용이 있습니다"
+        message="변경한 내용이 저장되지 않았습니다. 계속 작성하시겠습니까?"
+        onContinue={() => setConfirmClose(false)}
+        onDiscard={() => { setConfirmClose(false); setEditing(null); }}
+      />
 
       {detail && (
         <div className="modal-backdrop" onClick={() => setDetail(null)}>

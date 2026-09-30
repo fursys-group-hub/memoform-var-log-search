@@ -1,8 +1,10 @@
 import { useEffect, useMemo, useState } from 'react';
+import { useNavigate } from 'react-router-dom';
 import { api } from '../api/client.js';
 import { validateNumber } from '../../../shared/validation.js';
 
 export default function Search() {
+  const navigate = useNavigate();
   const [varDefs, setVarDefs] = useState([]);
   const [recipes, setRecipes] = useState([]);
   const [conditions, setConditions] = useState({});
@@ -21,6 +23,24 @@ export default function Search() {
 
   const enabledVars = varDefs.filter((v) => v.is_enabled);
   const disabledVars = varDefs.filter((v) => !v.is_enabled);
+
+  function resetSearch() {
+    setConditions({});
+    setFilters({ from: '', to: '', product_type: '', recipe_id: '' });
+    setResults(null);
+    setError('');
+  }
+
+  const appliedSummary = useMemo(() => {
+    const parts = [];
+    for (const v of enabledVars) {
+      if (conditions[v.variable_key] !== '' && conditions[v.variable_key] != null) parts.push(`${v.label}=${conditions[v.variable_key]}`);
+    }
+    if (filters.product_type) parts.push(`제품=${filters.product_type}`);
+    if (filters.recipe_id) parts.push(`레시피=${recipes.find((r) => String(r.id) === String(filters.recipe_id))?.name || filters.recipe_id}`);
+    if (filters.from || filters.to) parts.push(`기간=${filters.from || '…'}~${filters.to || '…'}`);
+    return parts.join(', ');
+  }, [conditions, filters, enabledVars, recipes]);
 
   const conditionErrors = useMemo(() => {
     const errs = {};
@@ -69,7 +89,7 @@ export default function Search() {
     <div>
       <div className="page-header">
         <h1>유사검색</h1>
-        <p>입력한 조건과 유사한 과거 생산기록을 가중치 기반으로 정렬합니다. (AI 미사용)</p>
+        <p>입력한 조건과 유사한 과거 생산기록을 검색 중요도 기반으로 정렬합니다. (AI 미사용)</p>
       </div>
       {error && <div className="error-text">{error}</div>}
 
@@ -78,7 +98,7 @@ export default function Search() {
         <div className="grid grid-3">
           {enabledVars.map((v) => (
             <div className="field" key={v.variable_key}>
-              <label>{v.label}{v.unit ? ` (${v.unit})` : ''} · 가중치 {v.weight}</label>
+              <label>{v.label}{v.unit ? ` (${v.unit})` : ''} · 중요도 {v.weight}</label>
               <input
                 type="number" step="any" value={conditions[v.variable_key] ?? ''}
                 onChange={(e) => setConditions((c) => ({ ...c, [v.variable_key]: e.target.value }))}
@@ -110,19 +130,25 @@ export default function Search() {
           <div className="field">
             <label>기간</label>
             <div style={{ display: 'flex', gap: 6 }}>
-              <input type="date" value={filters.from} onChange={(e) => setFilters((f) => ({ ...f, from: e.target.value }))} />
-              <input type="date" value={filters.to} onChange={(e) => setFilters((f) => ({ ...f, to: e.target.value }))} />
+              <input type="date" aria-label="시작일" placeholder="시작일" value={filters.from} onChange={(e) => setFilters((f) => ({ ...f, from: e.target.value }))} />
+              <span style={{ alignSelf: 'center', fontSize: 12, color: 'var(--text-muted)' }}>~</span>
+              <input type="date" aria-label="종료일" placeholder="종료일" value={filters.to} onChange={(e) => setFilters((f) => ({ ...f, to: e.target.value }))} />
             </div>
           </div>
         </div>
-        <button className="btn-primary" onClick={runSearch}>검색</button>
+        <div style={{ display: 'flex', gap: 8, alignItems: 'center', flexWrap: 'wrap' }}>
+          <button className="btn-primary" onClick={runSearch}>검색</button>
+          <button className="btn-ghost" onClick={resetSearch}>조건 초기화</button>
+          {appliedSummary && <span style={{ fontSize: 12, color: 'var(--text-muted)' }}>적용된 조건: {appliedSummary}</span>}
+        </div>
       </div>
 
       {results && (
         <div className="card">
           <h2 style={{ marginTop: 0, fontSize: 15 }}>검색 결과 {results.length}건 {mode === 'list' && !zeroWeight && '(조건 없음 · 목록 조회)'}</h2>
-          {zeroWeight && <p style={{ fontSize: 13, color: 'var(--danger)' }}>선택한 변수의 가중치가 모두 0이라 유사도 순위를 계산할 수 없어 목록만 표시합니다.</p>}
-          {results.length === 0 && <div className="empty">일치하는 기록이 없습니다.</div>}
+          <p style={{ fontSize: 12, color: 'var(--text-muted)', marginTop: -6 }}>점수는 조건의 유사성을 나타내는 값이며 품질 합격 확률은 아닙니다.</p>
+          {zeroWeight && <p style={{ fontSize: 13, color: 'var(--danger)' }}>선택한 변수의 중요도가 모두 0이라 유사도 순위를 계산할 수 없어 목록만 표시합니다.</p>}
+          {results.length === 0 && <div className="empty">일치하는 기록이 없습니다. 조건을 줄이거나 [조건 초기화] 후 다시 검색해보세요.</div>}
           {results.map((r) => (
             <div className="result-item" key={r.id} onClick={() => openDetail(r)}>
               <div style={{ display: 'flex', justifyContent: 'space-between' }}>
@@ -187,6 +213,9 @@ export default function Search() {
             <p style={{ fontSize: 13 }}>{detail.production.note || '없음'}</p>
 
             <div className="modal-actions">
+              <button className="btn-ghost" onClick={() => navigate(`/production?open=${detail.id}`)}>생산기록 상세로 이동</button>
+              <button className="btn-ghost" onClick={() => navigate(`/quality?production_id=${detail.id}`)}>품질검사로 이동</button>
+              <button className="btn-ghost" onClick={() => navigate(`/defects?production_id=${detail.id}&prefill=1`)}>불량 대응 기록으로 이동</button>
               <button className="btn-ghost" onClick={() => setDetail(null)}>닫기</button>
             </div>
           </div>

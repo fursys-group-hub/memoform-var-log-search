@@ -1,7 +1,9 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
-import { useNavigate } from 'react-router-dom';
+import { useNavigate, useSearchParams } from 'react-router-dom';
 import { api } from '../api/client.js';
 import ResponsiveTable from '../components/ResponsiveTable.jsx';
+import ConfirmDialog from '../components/ConfirmDialog.jsx';
+import { isDirty } from '../lib/dirty.js';
 import { sumByUnit, validateAmount } from '../lib/units.js';
 import { validateNumber } from '../../../shared/validation.js';
 
@@ -18,6 +20,7 @@ function toFormMaterials(list) {
 
 export default function Production() {
   const navigate = useNavigate();
+  const [searchParams, setSearchParams] = useSearchParams();
   const [records, setRecords] = useState([]);
   const [recipes, setRecipes] = useState([]);
   const [materials, setMaterials] = useState([]);
@@ -28,7 +31,13 @@ export default function Production() {
   const [saving, setSaving] = useState(false);
   const [loadingEdit, setLoadingEdit] = useState(false);
   const [filters, setFilters] = useState({ from: '', to: '', product_type: '' });
+  const [confirmClose, setConfirmClose] = useState(false);
+  const [confirmReplaceMaterials, setConfirmReplaceMaterials] = useState(false);
+  const [justSaved, setJustSaved] = useState(null); // 저장 직후 재사용할 기본정보
+  const [copyFilter, setCopyFilter] = useState({ product_type: '', from: '', to: '' });
   const editRequestRef = useRef(0);
+  const initialRef = useRef(null);
+  const modalRef = useRef(null);
 
   function load() {
     const params = new URLSearchParams();
@@ -45,13 +54,33 @@ export default function Production() {
     api.get('/materials?order=recent').then(setMaterials).catch(() => {});
   }, []);
 
+  // 검색 상세보기 등 다른 화면에서 ?open=ID 로 들어오면 해당 기록을 바로 연다.
+  useEffect(() => {
+    const openId = searchParams.get('open');
+    if (!openId) return;
+    openEdit({ id: openId });
+    setSearchParams((p) => { p.delete('open'); return p; }, { replace: true });
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
   const materialByName = useMemo(() => {
     const map = {};
     for (const m of materials) map[m.name.toLowerCase()] = m;
     return map;
   }, [materials]);
 
-  function openNew() { editRequestRef.current += 1; setEditing({ ...emptyForm, materials: [emptyRow()] }); setLoadingEdit(false); }
+  const recentProductTypes = useMemo(() => [...new Set(records.map((r) => r.product_type).filter(Boolean))], [records]);
+  const recentSizes = useMemo(() => [...new Set(records.map((r) => r.size).filter(Boolean))], [records]);
+  const recentWorkers = useMemo(() => [...new Set(records.map((r) => r.worker).filter(Boolean))], [records]);
+
+  function openNew(prefill) {
+    editRequestRef.current += 1;
+    const form = prefill ? { ...emptyForm, ...prefill, materials: prefill.materials || [emptyRow()] } : { ...emptyForm, materials: [emptyRow()] };
+    initialRef.current = form;
+    setEditing(form);
+    setLoadingEdit(false);
+    setJustSaved(null);
+  }
 
   async function copyFrom(id) {
     if (!id) return;
@@ -68,21 +97,35 @@ export default function Production() {
     }));
   }
 
-  async function loadRecipeMaterials() {
-    if (!editing.recipe_id) return;
+  async function applyRecipeMaterials() {
     const recipe = await api.get(`/recipes/${editing.recipe_id}`);
     setEditing((e) => ({ ...e, materials: toFormMaterials(recipe.materials).concat([emptyRow()]) }));
+  }
+
+  function loadRecipeMaterials() {
+    if (!editing.recipe_id) return;
+    const hasContent = editing.materials.some((m) => m.name.trim());
+    if (hasContent) { setConfirmReplaceMaterials(true); return; }
+    applyRecipeMaterials();
+  }
+
+  async function onRecipeChange(recipeId) {
+    updateField('recipe_id', recipeId);
+    if (!recipeId || editing.product_type) return; // 제품구분이 비어있을 때만 채운다(기존 입력 유지)
+    const recipe = await api.get(`/recipes/${recipeId}`);
+    if (recipe.product_type) updateField('product_type', recipe.product_type);
   }
 
   async function openEdit(row) {
     const requestId = ++editRequestRef.current;
     setLoadingEdit(true);
     setEditing(null);
+    setJustSaved(null);
     const detail = await api.get(`/production/${row.id}`);
     if (requestId !== editRequestRef.current) return; // 더 최신 선택이 이미 진행 중이면 이 응답은 버린다
     const variables = {};
     for (const v of detail.variables) variables[v.variable_key] = v.value_number ?? v.value_text ?? '';
-    setEditing({
+    const form = {
       id: detail.id,
       production_date: detail.production_date,
       product_type: detail.product_type || '',
@@ -93,13 +136,20 @@ export default function Production() {
       note: detail.note || '',
       variables,
       materials: toFormMaterials(detail.materials).concat([emptyRow()]),
-    });
+    };
+    initialRef.current = form;
+    setEditing(form);
     setLoadingEdit(false);
   }
 
   async function openRevisions(row) {
     const list = await api.get(`/production/${row.id}/revisions`);
     setRevisions({ id: row.id, list });
+  }
+
+  function requestClose() {
+    if (isDirty(initialRef.current, editing)) { setConfirmClose(true); return; }
+    setEditing(null);
   }
 
   function updateField(k, v) { setEditing((e) => ({ ...e, [k]: v })); }
@@ -186,11 +236,18 @@ export default function Production() {
     liquidRatioDisplay = liquidRatioMdi === 0 ? '계산 불가 (MDI가 0)' : `${liquidRatioPolyol} : ${liquidRatioMdi} = ${(liquidRatioPolyol / liquidRatioMdi).toFixed(3)}`;
   }
 
-  async function save() {
-    if (!editing.production_date) { setError('생산일자를 입력하세요.'); return; }
-    if (Object.keys(amountErrors).length > 0) { setError('투입량 값을 확인하세요.'); return; }
-    if (Object.keys(varErrors).length > 0) { setError('생산 변수 값을 확인하세요.'); return; }
-    if (hasMismatch && !mismatchReason.trim()) { setError('원료 합계와 입력값이 달라 변경 사유를 입력해야 합니다.'); return; }
+  function focusFirstError() {
+    requestAnimationFrame(() => {
+      const el = modalRef.current?.querySelector('[data-invalid="true"]');
+      if (el) { el.focus(); el.scrollIntoView({ block: 'center' }); }
+    });
+  }
+
+  async function save(andNext) {
+    if (!editing.production_date) { setError('생산일자를 입력하세요.'); focusFirstError(); return; }
+    if (Object.keys(amountErrors).length > 0) { setError('투입량 값을 확인하세요.'); focusFirstError(); return; }
+    if (Object.keys(varErrors).length > 0) { setError('생산 변수 값을 확인하세요.'); focusFirstError(); return; }
+    if (hasMismatch && !mismatchReason.trim()) { setError('원료 합계와 입력값이 달라 변경 사유를 입력해야 합니다.'); focusFirstError(); return; }
     const payload = {
       ...editing,
       materials: editing.materials
@@ -201,9 +258,17 @@ export default function Production() {
     try {
       if (editing.id) await api.put(`/production/${editing.id}`, payload);
       else await api.post('/production', payload);
-      setEditing(null);
+      setError('');
       load();
       api.get('/materials?order=recent').then(setMaterials).catch(() => {});
+      if (andNext) {
+        // 다음 기록: 제품/레시피/사이즈/원료구성은 재사용, LOT·측정값·비고는 초기화.
+        const reused = { production_date: editing.production_date, product_type: editing.product_type, recipe_id: editing.recipe_id, size: editing.size, worker: editing.worker, materials: editing.materials };
+        openNew(reused);
+        setJustSaved('저장되었습니다. 이어서 다음 기록을 작성하세요.');
+      } else {
+        setEditing(null);
+      }
     } catch (e) {
       setError(e.message);
     } finally {
@@ -222,6 +287,14 @@ export default function Production() {
     const impact = await api.get(`/production/${id}/impact`);
     alert(`품질검사 ${impact.quality_count}건, 불량대응 ${impact.defect_count}건이 이 기록에 연결되어 있어 삭제할 수 없습니다. 먼저 연결된 기록을 정리해주세요.`);
   }
+
+  const filteredCopyRecords = useMemo(() => {
+    return records
+      .filter((r) => !copyFilter.product_type || r.product_type === copyFilter.product_type)
+      .filter((r) => !copyFilter.from || r.production_date >= copyFilter.from)
+      .filter((r) => !copyFilter.to || r.production_date <= copyFilter.to)
+      .slice(0, 50);
+  }, [records, copyFilter]);
 
   const columns = [
     { key: 'production_date', label: '생산일' },
@@ -247,14 +320,18 @@ export default function Production() {
       </div>
       {error && <div className="error-text">{error}</div>}
       <div className="toolbar">
-        <input type="date" value={filters.from} onChange={(e) => setFilters((f) => ({ ...f, from: e.target.value }))} />
-        <input type="date" value={filters.to} onChange={(e) => setFilters((f) => ({ ...f, to: e.target.value }))} />
+        <input type="date" aria-label="시작일" value={filters.from} onChange={(e) => setFilters((f) => ({ ...f, from: e.target.value }))} />
+        <span style={{ fontSize: 12, color: 'var(--text-muted)' }}>~</span>
+        <input type="date" aria-label="종료일" value={filters.to} onChange={(e) => setFilters((f) => ({ ...f, to: e.target.value }))} />
         <input placeholder="제품구분" value={filters.product_type} onChange={(e) => setFilters((f) => ({ ...f, product_type: e.target.value }))} />
         <span className="spacer" />
-        <button className="btn-primary" onClick={openNew}>+ 생산기록 등록</button>
+        <button className="btn-primary" onClick={() => openNew()}>+ 생산기록 등록</button>
       </div>
       <div className="card">
-        <ResponsiveTable columns={columns} rows={records} rowKey={(r) => r.id} onRowClick={openEdit} />
+        <ResponsiveTable
+          columns={columns} rows={records} rowKey={(r) => r.id} onRowClick={openEdit}
+          emptyText="아직 생산기록이 없습니다. 위 [+ 생산기록 등록] 버튼으로 첫 기록을 시작하세요."
+        />
       </div>
 
       {loadingEdit && !editing && (
@@ -262,33 +339,48 @@ export default function Production() {
       )}
 
       {editing && (
-        <div className="modal-backdrop" onClick={() => setEditing(null)}>
-          <div className="modal" onClick={(e) => e.stopPropagation()}>
+        <div className="modal-backdrop" onClick={requestClose}>
+          <div className="modal" ref={modalRef} onClick={(e) => e.stopPropagation()}>
             <h2>{editing.id ? '생산기록 수정' : '생산기록 등록'}</h2>
+            {justSaved && <p className="hint-text" style={{ color: 'var(--ok)' }}>{justSaved}</p>}
+
+            <div className="section-title">기본정보</div>
             {!editing.id && (
-              <div className="field">
-                <label>이전 생산기록 복사 (제품구분/레시피/사이즈/변수/원료 불러오기)</label>
-                <select defaultValue="" onChange={(e) => copyFrom(e.target.value)}>
-                  <option value="">선택 안 함</option>
-                  {records.slice(0, 30).map((r) => (
-                    <option key={r.id} value={r.id}>{r.production_date} · {r.product_type || ''} · {r.recipe_name || ''} · {r.lot || ''}</option>
-                  ))}
-                </select>
-              </div>
+              <>
+                <label>이전 생산기록 복사</label>
+                <div className="grid grid-3" style={{ marginBottom: 4 }}>
+                  <select value={copyFilter.product_type} onChange={(e) => setCopyFilter((f) => ({ ...f, product_type: e.target.value }))}>
+                    <option value="">제품 전체</option>
+                    {recentProductTypes.map((p) => <option key={p} value={p}>{p}</option>)}
+                  </select>
+                  <input type="date" aria-label="시작일" value={copyFilter.from} onChange={(e) => setCopyFilter((f) => ({ ...f, from: e.target.value }))} />
+                  <input type="date" aria-label="종료일" value={copyFilter.to} onChange={(e) => setCopyFilter((f) => ({ ...f, to: e.target.value }))} />
+                </div>
+                <div className="field">
+                  <select defaultValue="" onChange={(e) => copyFrom(e.target.value)}>
+                    <option value="">선택 안 함</option>
+                    {filteredCopyRecords.map((r) => (
+                      <option key={r.id} value={r.id}>{r.production_date} · {r.product_type || ''} · {r.recipe_name || ''} · {r.lot || ''}</option>
+                    ))}
+                  </select>
+                  <p className="hint-text">복사됨: 제품구분·레시피·사이즈·원료구성·생산변수. 복사 안 됨: 생산일·LOT·작업자(직접 입력).</p>
+                </div>
+              </>
             )}
             <div className="grid grid-2">
               <div className="field">
-                <label>생산일 <span style={{ color: 'var(--danger)' }}>*</span></label>
-                <input type="date" value={editing.production_date} onChange={(e) => updateField('production_date', e.target.value)} />
+                <label htmlFor="pd-date">생산일 <span style={{ color: 'var(--danger)' }}>*</span></label>
+                <input id="pd-date" type="date" value={editing.production_date} onChange={(e) => updateField('production_date', e.target.value)} data-invalid={!editing.production_date || undefined} />
               </div>
               <div className="field">
-                <label>제품구분</label>
-                <input value={editing.product_type} onChange={(e) => updateField('product_type', e.target.value)} />
+                <label htmlFor="pd-product">제품구분</label>
+                <input id="pd-product" list="pd-product-options" value={editing.product_type} onChange={(e) => updateField('product_type', e.target.value)} />
+                <datalist id="pd-product-options">{recentProductTypes.map((p) => <option key={p} value={p} />)}</datalist>
               </div>
               <div className="field">
-                <label>레시피</label>
+                <label htmlFor="pd-recipe">레시피</label>
                 <div style={{ display: 'flex', gap: 6 }}>
-                  <select value={editing.recipe_id} onChange={(e) => updateField('recipe_id', e.target.value)}>
+                  <select id="pd-recipe" value={editing.recipe_id} onChange={(e) => onRecipeChange(e.target.value)}>
                     <option value="">선택 안 함</option>
                     {recipes.map((r) => <option key={r.id} value={r.id}>{r.name}</option>)}
                   </select>
@@ -296,65 +388,86 @@ export default function Production() {
                 </div>
               </div>
               <div className="field">
-                <label>사이즈</label>
-                <input value={editing.size} onChange={(e) => updateField('size', e.target.value)} />
+                <label htmlFor="pd-size">사이즈</label>
+                <input id="pd-size" list="pd-size-options" value={editing.size} onChange={(e) => updateField('size', e.target.value)} />
+                <datalist id="pd-size-options">{recentSizes.map((s) => <option key={s} value={s} />)}</datalist>
               </div>
               <div className="field">
-                <label>LOT</label>
-                <input value={editing.lot} onChange={(e) => updateField('lot', e.target.value)} />
+                <label htmlFor="pd-lot">LOT</label>
+                <input id="pd-lot" value={editing.lot} onChange={(e) => updateField('lot', e.target.value)} />
               </div>
               <div className="field">
-                <label>작업자</label>
-                <input value={editing.worker} onChange={(e) => updateField('worker', e.target.value)} />
+                <label htmlFor="pd-worker">작업자</label>
+                <input id="pd-worker" list="pd-worker-options" value={editing.worker} onChange={(e) => updateField('worker', e.target.value)} />
+                <datalist id="pd-worker-options">{recentWorkers.map((w) => <option key={w} value={w} />)}</datalist>
               </div>
             </div>
 
-            <label>실제 투입 원료 (원료 선택 또는 직접입력 / 투입량 / 단위 / 역할)</label>
+            <div className="section-title">실제 투입 원료</div>
+            <label>원료 선택 또는 직접입력 / 투입량 / 단위</label>
             <datalist id="pm-material-options">
               {materials.map((m) => <option key={m.id} value={m.name} />)}
-            </datalist>
-            <datalist id="pm-role-options">
-              {ROLE_SUGGESTIONS.map((r) => <option key={r} value={r} />)}
             </datalist>
             {editing.materials.map((m, idx) => (
               <div key={idx}>
                 <div className="material-row">
-                  <input list="pm-material-options" placeholder="원료명" value={m.name} onChange={(e) => updateMaterial(idx, 'name', e.target.value)} />
+                  <input list="pm-material-options" placeholder="원료명" aria-label={`원료명 ${idx + 1}`} value={m.name} onChange={(e) => updateMaterial(idx, 'name', e.target.value)} />
                   <input
-                    type="number" step="any" placeholder="투입량" value={m.amount}
+                    type="number" step="any" placeholder="투입량" aria-label={`투입량 ${idx + 1}`} value={m.amount}
                     onChange={(e) => updateMaterial(idx, 'amount', e.target.value)}
                     style={amountErrors[idx] ? { borderColor: 'var(--danger)' } : undefined}
+                    data-invalid={amountErrors[idx] ? true : undefined}
                   />
-                  <input placeholder="단위" style={{ maxWidth: 70 }} value={m.unit} onChange={(e) => updateMaterial(idx, 'unit', e.target.value)} />
-                  <input list="pm-role-options" placeholder="역할(선택)" value={m.role} onChange={(e) => updateMaterial(idx, 'role', e.target.value)} />
-                  <button className="btn-ghost" onClick={() => moveMaterialRow(idx, -1)} disabled={idx === 0}>↑</button>
-                  <button className="btn-ghost" onClick={() => moveMaterialRow(idx, 1)} disabled={idx === editing.materials.length - 1}>↓</button>
+                  <input placeholder="단위" aria-label={`단위 ${idx + 1}`} style={{ maxWidth: 70 }} value={m.unit} onChange={(e) => updateMaterial(idx, 'unit', e.target.value)} />
                   <button className="btn-danger" onClick={() => removeMaterialRow(idx)}>x</button>
                 </div>
                 {amountErrors[idx] && <div className="error-text" style={{ marginTop: -4 }}>{amountErrors[idx]}</div>}
               </div>
             ))}
+            <p className="hint-text">목록에 없는 원료명을 입력하면 저장 시 원료 목록에 자동으로 등록됩니다.</p>
+            <details className="field-details">
+              <summary>원료 역할·순서 변경 (자주 쓰지 않는 설정)</summary>
+              <datalist id="pm-role-options">
+                {ROLE_SUGGESTIONS.map((r) => <option key={r} value={r} />)}
+              </datalist>
+              {editing.materials.filter((m) => m.name.trim()).map((m) => {
+                const idx = editing.materials.indexOf(m);
+                return (
+                  <div className="material-row" key={idx}>
+                    <span style={{ flex: 1, fontSize: 13 }}>{m.name}</span>
+                    <input list="pm-role-options" placeholder="역할(선택)" aria-label={`${m.name} 역할`} value={m.role} onChange={(e) => updateMaterial(idx, 'role', e.target.value)} />
+                    <button className="btn-ghost" onClick={() => moveMaterialRow(idx, -1)} disabled={idx === 0}>↑</button>
+                    <button className="btn-ghost" onClick={() => moveMaterialRow(idx, 1)} disabled={idx === editing.materials.length - 1}>↓</button>
+                  </div>
+                );
+              })}
+            </details>
             <div style={{ textAlign: 'right', fontSize: 13, color: 'var(--text-muted)', marginBottom: 12 }}>
               총량: {totalLines.length ? totalLines.join(' + ') : '0'}
             </div>
 
-            <label>생산 변수</label>
+            <div className="section-title">생산조건</div>
             <div className="grid grid-2">
-              {varDefs.map((v) => (
-                <div className="field" key={v.variable_key}>
-                  <label>{v.label}{v.unit ? ` (${v.unit})` : ''}</label>
-                  <input
-                    type="number" step="any" value={editing.variables[v.variable_key] ?? ''}
-                    onChange={(e) => updateVar(v.variable_key, e.target.value)}
-                    style={varErrors[v.variable_key] ? { borderColor: 'var(--danger)' } : undefined}
-                  />
-                  {varErrors[v.variable_key] && <div className="error-text" style={{ marginTop: 2 }}>{varErrors[v.variable_key]}</div>}
-                </div>
-              ))}
+              {varDefs.map((v) => {
+                const isComputedHint = v.variable_key === 'polyol_kg' ? polyolFromRoles : v.variable_key === 'mdi_kg' ? mdiFromRoles : null;
+                return (
+                  <div className="field" key={v.variable_key}>
+                    <label htmlFor={`pv-${v.variable_key}`}>{v.label}{v.unit ? ` (${v.unit})` : ''}</label>
+                    <input
+                      id={`pv-${v.variable_key}`} type="number" step="any" value={editing.variables[v.variable_key] ?? ''}
+                      onChange={(e) => updateVar(v.variable_key, e.target.value)}
+                      style={varErrors[v.variable_key] ? { borderColor: 'var(--danger)' } : undefined}
+                      data-invalid={varErrors[v.variable_key] ? true : undefined}
+                    />
+                    {isComputedHint != null && <div className="hint-text" style={{ margin: '2px 0 0' }}>원료 합계로 계산된 값(참고): {isComputedHint}{v.unit ? ` ${v.unit}` : ''} — 직접 입력값이 우선 저장됩니다.</div>}
+                    {varErrors[v.variable_key] && <div className="error-text" style={{ marginTop: 2 }}>{varErrors[v.variable_key]}</div>}
+                  </div>
+                );
+              })}
             </div>
 
-            <p style={{ fontSize: 12, color: 'var(--text-muted)' }}>
-              액비(Polyol : MDI, 원료 행에 역할을 'Polyol'/'MDI'로 지정하면 그 합계를 우선 사용): {liquidRatioDisplay}
+            <p className="hint-text">
+              액비(Polyol : MDI, 원료 행에 역할을 'Polyol'/'MDI'로 지정하면 그 합계를 계산에 우선 사용 — 계산값): {liquidRatioDisplay}
             </p>
             {hasMismatch && (
               <div className="card" style={{ borderColor: 'var(--danger)', marginBottom: 12 }}>
@@ -362,22 +475,41 @@ export default function Production() {
                   역할 지정 원료 합계{polyolMismatch ? ` (Polyol ${polyolFromRoles})` : ''}{mdiMismatch ? ` (MDI ${mdiFromRoles})` : ''}
                   와 입력한 생산변수 값{polyolMismatch ? ` (Polyol ${polyolManual})` : ''}{mdiMismatch ? ` (MDI ${mdiManual})` : ''}이 다릅니다. 사유를 입력하세요.
                 </p>
-                <input value={mismatchReason} onChange={(e) => updateVar('material_variable_mismatch_note', e.target.value)} placeholder="변경 사유 (예: 스케일 손실, 반올림)" />
+                <input aria-label="변경 사유" value={mismatchReason} onChange={(e) => updateVar('material_variable_mismatch_note', e.target.value)} placeholder="변경 사유 (예: 스케일 손실, 반올림)" data-invalid={!mismatchReason.trim() || undefined} />
               </div>
             )}
 
+            <div className="section-title">메모</div>
             <div className="field">
-              <label>특이사항</label>
-              <textarea rows={2} value={editing.note} onChange={(e) => updateField('note', e.target.value)} />
+              <label htmlFor="pd-note">특이사항</label>
+              <textarea id="pd-note" rows={2} value={editing.note} onChange={(e) => updateField('note', e.target.value)} />
             </div>
 
             <div className="modal-actions sticky">
-              <button className="btn-ghost" onClick={() => setEditing(null)} disabled={saving}>취소</button>
-              <button className="btn-primary" onClick={save} disabled={saving}>{saving ? '저장 중…' : '저장'}</button>
+              <button className="btn-ghost" onClick={requestClose} disabled={saving}>취소</button>
+              <button className="btn-primary" onClick={() => save(false)} disabled={saving}>{saving ? '저장 중…' : '저장'}</button>
+              <button className="btn-ghost" onClick={() => save(true)} disabled={saving}>저장 후 다음 기록 작성</button>
             </div>
           </div>
         </div>
       )}
+
+      <ConfirmDialog
+        open={confirmClose}
+        title="작성 중인 내용이 있습니다"
+        message="변경한 내용이 저장되지 않았습니다. 계속 작성하시겠습니까?"
+        onContinue={() => setConfirmClose(false)}
+        onDiscard={() => { setConfirmClose(false); setEditing(null); }}
+      />
+      <ConfirmDialog
+        open={confirmReplaceMaterials}
+        title="원료 구성 교체"
+        message="현재 입력한 원료 구성을 레시피 구성으로 교체할까요? 입력한 내용은 사라집니다."
+        continueLabel="교체"
+        discardLabel="취소"
+        onContinue={() => { setConfirmReplaceMaterials(false); applyRecipeMaterials(); }}
+        onDiscard={() => setConfirmReplaceMaterials(false)}
+      />
 
       {revisions && (
         <div className="modal-backdrop" onClick={() => setRevisions(null)}>

@@ -1,6 +1,8 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { api } from '../api/client.js';
 import ResponsiveTable from '../components/ResponsiveTable.jsx';
+import ConfirmDialog from '../components/ConfirmDialog.jsx';
+import { isDirty } from '../lib/dirty.js';
 import { sumByUnit, validateAmount } from '../lib/units.js';
 import { validateField } from '../../../shared/validation.js';
 
@@ -16,7 +18,9 @@ export default function Recipes() {
   const [error, setError] = useState('');
   const [saving, setSaving] = useState(false);
   const [loadingEdit, setLoadingEdit] = useState(false);
+  const [confirmClose, setConfirmClose] = useState(false);
   const editRequestRef = useRef(0);
+  const initialRef = useRef(null);
 
   function load() {
     api.get(`/recipes${q ? `?q=${encodeURIComponent(q)}` : ''}`).then(setRecipes).catch((e) => setError(e.message));
@@ -34,7 +38,18 @@ export default function Recipes() {
     return map;
   }, [materials]);
 
-  function openNew() { editRequestRef.current += 1; setEditing({ ...emptyForm, materials: [emptyRow()] }); setLoadingEdit(false); }
+  function openNew() {
+    editRequestRef.current += 1;
+    const form = { ...emptyForm, materials: [emptyRow()] };
+    initialRef.current = form;
+    setEditing(form);
+    setLoadingEdit(false);
+  }
+
+  function requestClose() {
+    if (isDirty(initialRef.current, editing)) { setConfirmClose(true); return; }
+    setEditing(null);
+  }
 
   function toFormMaterials(list) {
     return list.map((m) => ({ material_id: m.material_id, name: m.material_name, amount: m.amount, unit: m.unit || '', role: m.role || '' }));
@@ -46,7 +61,7 @@ export default function Recipes() {
     setEditing(null);
     const detail = await api.get(`/recipes/${row.id}`);
     if (requestId !== editRequestRef.current) return;
-    setEditing({
+    const form = {
       id: detail.id,
       name: detail.name,
       product_type: detail.product_type || '',
@@ -56,7 +71,9 @@ export default function Recipes() {
       version_label: detail.version_label || '',
       note: detail.note || '',
       materials: toFormMaterials(detail.materials).concat([emptyRow()]),
-    });
+    };
+    initialRef.current = form;
+    setEditing(form);
     setLoadingEdit(false);
   }
 
@@ -67,7 +84,7 @@ export default function Recipes() {
     const detail = await api.get(`/recipes/${row.id}`);
     if (requestId !== editRequestRef.current) return;
     setLoadingEdit(false);
-    setEditing({
+    const form = {
       name: `${detail.name} (복사)`,
       product_type: detail.product_type || '',
       category: detail.category || '',
@@ -76,7 +93,9 @@ export default function Recipes() {
       version_label: '',
       note: detail.note || '',
       materials: toFormMaterials(detail.materials).concat([emptyRow()]),
-    });
+    };
+    initialRef.current = form;
+    setEditing(form);
   }
 
   function updateField(k, v) { setEditing((e) => ({ ...e, [k]: v })); }
@@ -198,7 +217,10 @@ export default function Recipes() {
         <button className="btn-primary" onClick={openNew}>+ 새 레시피</button>
       </div>
       <div className="card">
-        <ResponsiveTable columns={columns} rows={recipes} rowKey={(r) => r.id} onRowClick={openEdit} />
+        <ResponsiveTable
+          columns={columns} rows={recipes} rowKey={(r) => r.id} onRowClick={openEdit}
+          emptyText="아직 레시피가 없습니다. 위 [+ 새 레시피] 버튼으로 첫 레시피를 등록하세요."
+        />
       </div>
 
       {loadingEdit && !editing && (
@@ -206,7 +228,7 @@ export default function Recipes() {
       )}
 
       {editing && (
-        <div className="modal-backdrop" onClick={() => setEditing(null)}>
+        <div className="modal-backdrop" onClick={requestClose}>
           <div className="modal" onClick={(e) => e.stopPropagation()}>
             <h2>{editing.id ? '레시피 수정' : '새 레시피'}</h2>
             <div className="grid grid-2">
@@ -273,12 +295,20 @@ export default function Recipes() {
             </div>
 
             <div className="modal-actions sticky">
-              <button className="btn-ghost" onClick={() => setEditing(null)} disabled={saving}>취소</button>
+              <button className="btn-ghost" onClick={requestClose} disabled={saving}>취소</button>
               <button className="btn-primary" onClick={save} disabled={saving}>{saving ? '저장 중…' : '저장'}</button>
             </div>
           </div>
         </div>
       )}
+
+      <ConfirmDialog
+        open={confirmClose}
+        title="작성 중인 내용이 있습니다"
+        message="변경한 내용이 저장되지 않았습니다. 계속 작성하시겠습니까?"
+        onContinue={() => setConfirmClose(false)}
+        onDiscard={() => { setConfirmClose(false); setEditing(null); }}
+      />
     </div>
   );
 }

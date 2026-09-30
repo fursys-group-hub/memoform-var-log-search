@@ -5,7 +5,7 @@ import { validateField, validateNumber } from '../../../shared/validation.js';
 const TABS = [
   { key: 'materials', label: '원료 관리' },
   { key: 'quality', label: '품질검사 항목' },
-  { key: 'similarity', label: '유사검색 가중치' },
+  { key: 'similarity', label: '검색 중요도 설정' },
   { key: 'defects', label: '불량유형 관리' },
 ];
 
@@ -15,7 +15,7 @@ export default function Settings() {
     <div>
       <div className="page-header">
         <h1>설정</h1>
-        <p>원료, 품질검사 항목, 유사검색 가중치를 관리합니다.</p>
+        <p>원료, 품질검사 항목, 검색 중요도를 관리합니다.</p>
       </div>
       <div className="toolbar">
         {TABS.map((t) => (
@@ -123,7 +123,10 @@ function QualityItemsPanel() {
     <div className="card">
       {error && <div className="error-text">{error}</div>}
       <div className="grid grid-3">
-        <div className="field"><label>키 (영문)</label><input value={form.key} onChange={(e) => setForm((f) => ({ ...f, key: e.target.value }))} /></div>
+        <div className="field">
+          <label>키 (영문, 내부 식별자)</label>
+          <input value={form.key} onChange={(e) => setForm((f) => ({ ...f, key: e.target.value }))} placeholder="예: density" />
+        </div>
         <div className="field"><label>항목명</label><input value={form.label} onChange={(e) => setForm((f) => ({ ...f, label: e.target.value }))} /></div>
         <div className="field"><label>단위</label><input value={form.unit} onChange={(e) => setForm((f) => ({ ...f, unit: e.target.value }))} /></div>
         <div className="field"><label>최소값</label><input type="number" step="any" value={form.min_value} onChange={(e) => setForm((f) => ({ ...f, min_value: e.target.value }))} /></div>
@@ -227,9 +230,12 @@ function SimilarityPanel() {
   return (
     <div className="card">
       {error && <div className="error-text">{error}</div>}
-      <p style={{ fontSize: 13, color: 'var(--text-muted)' }}>가중치가 높을수록 유사검색 점수에서 해당 변수의 영향이 커집니다. 최소/최대값은 저장·검색 입력 검증에 사용됩니다.</p>
+      <p style={{ fontSize: 13, color: 'var(--text-muted)' }}>
+        숫자가 클수록 해당 조건이 비슷한 기록을 우선 표시합니다. 생산값이나 배합은 바뀌지 않습니다.<br />
+        0으로 두면 이 조건은 순위 계산에서 제외합니다. 최소/최대값은 저장·검색 입력 검증에 사용됩니다.
+      </p>
       <table>
-        <thead><tr><th>변수명</th><th>단위</th><th>가중치(≥0)</th><th>최소값</th><th>최대값</th><th>사용</th><th>상태</th></tr></thead>
+        <thead><tr><th>변수명</th><th>단위</th><th>중요도(0 이상)</th><th>최소값</th><th>최대값</th><th>사용</th><th>상태</th></tr></thead>
         <tbody>
           {list.map((s) => (
             <tr key={s.id}>
@@ -251,7 +257,7 @@ function SimilarityPanel() {
 
       <label style={{ marginTop: 16, display: 'block' }}>새 변수 추가</label>
       <div className="grid grid-3">
-        <div className="field"><label>키 (영문)</label><input value={form.variable_key} onChange={(e) => setForm((f) => ({ ...f, variable_key: e.target.value }))} /></div>
+        <div className="field"><label>키 (영문, 내부 식별자)</label><input value={form.variable_key} onChange={(e) => setForm((f) => ({ ...f, variable_key: e.target.value }))} placeholder="예: mold_pressure" /></div>
         <div className="field"><label>변수명</label><input value={form.label} onChange={(e) => setForm((f) => ({ ...f, label: e.target.value }))} /></div>
         <div className="field"><label>단위</label><input value={form.unit} onChange={(e) => setForm((f) => ({ ...f, unit: e.target.value }))} /></div>
         <div className="field"><label>최소값</label><input type="number" step="any" value={form.min_value} onChange={(e) => setForm((f) => ({ ...f, min_value: e.target.value }))} /></div>

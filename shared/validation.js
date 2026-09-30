@@ -17,11 +17,12 @@ export function validateNumber(value, { required = false, min = null, max = null
   return null;
 }
 
-// 고정 필드(카탈로그가 아닌 컬럼) 스펙 - 레시피 목표치, 검색 가중치 등 항목 수가 늘지 않는 값만.
+// 고정 필드(카탈로그가 아닌 컬럼) 스펙 - 레시피 목표치, 검색 중요도(내부 필드명은 weight 유지) 등
+// 항목 수가 늘지 않는 값만. label은 사용자 화면/오류 문구에 그대로 노출된다.
 export const FIELD_SPECS = {
   'recipe.target_density': { min: 0, label: '목표 밀도' },
   'recipe.target_hardness': { min: 0, label: '목표 경도' },
-  'similarity_settings.weight': { min: 0, required: true, label: '가중치' },
+  'similarity_settings.weight': { min: 0, required: true, label: '중요도' },
 };
 
 export function validateField(specKey, value) {
