@@ -47,7 +47,9 @@ export default function QuickEntry() {
   const [confirmReplace, setConfirmReplace] = useState(false);
   const [confirmClose, setConfirmClose] = useState(false);
   const [justSaved, setJustSaved] = useState('');
-  const initialRef = useRef(JSON.stringify(emptyForm()));
+  // snapshot()과 같은 모양({form, mode, materials})으로 맞춰야 한다 - 모양이 다르면
+  // 아무것도 입력하지 않아도 항상 "변경됨"으로 판정돼 이동할 때마다 불필요한 확인창이 떴다.
+  const initialRef = useRef(JSON.stringify({ form: emptyForm(), mode: 'idle', materials: [] }));
   const rootRef = useRef(null);
 
   useEffect(() => {
