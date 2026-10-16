@@ -1,9 +1,9 @@
 import { Link } from 'react-router-dom';
 
 const ITEMS = [
-  { to: '/quick', label: '발포 시편 기록', desc: '제품 선택 → 기준대로/변경사항 → 측정값 → 저장' },
+  { to: '/production', label: '생산기록 작성', desc: '제품·레시피 선택 → 원료·조건 입력 → 저장' },
   { to: '/quality', label: '품질검사', desc: '기록된 시편의 품질검사 입력' },
-  { to: '/defects', label: '불량 대응', desc: '불량 발생·조치 기록' },
+  { to: '/search?tab=defects', label: '불량 대응', desc: '불량 발생·조치 기록' },
 ];
 
 export default function RecordHub() {

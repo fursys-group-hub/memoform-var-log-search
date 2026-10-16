@@ -20,10 +20,11 @@ app.get('/variable-keys', async (c) => {
 });
 
 app.get('/', async (c) => {
-  const { product_type, from, to, defect_type_id, status, material, variable_key, value_scope, variable_value, q } = c.req.query();
+  const { product_type, from, to, defect_type_id, status, material, variable_key, value_scope, variable_value, q, production_id } = c.req.query();
   const conditions = [];
   const params = [];
   if (product_type) { conditions.push('d.product_type = ?'); params.push(product_type); }
+  if (production_id) { conditions.push('d.production_id = ?'); params.push(production_id); }
   if (from) { conditions.push('d.occurred_at >= ?'); params.push(from); }
   if (to) { conditions.push('d.occurred_at <= ?'); params.push(to); }
   if (defect_type_id) { conditions.push('d.defect_type_id = ?'); params.push(defect_type_id); }
@@ -138,6 +139,7 @@ app.get('/:id', async (c) => {
 
 function validateHeader(body) {
   if (!body.occurred_at) return '발생일을 입력하세요.';
+  if (!body.defect_type_id) return '불량유형을 선택하세요.';
   return null;
 }
 
@@ -156,18 +158,22 @@ app.post('/', async (c) => {
   const error = validateHeader(body);
   if (error) return c.json({ error }, 400);
   const {
-    occurred_at, product_type = null, production_id = null, defect_type_id = null,
+    occurred_at, product_type = null, production_id: productionIdRaw = null, defect_type_id: defectTypeIdRaw = null,
+    after_production_id: afterProductionIdRaw = null,
     description = null, condition_note = null, cause = null, action_taken = null,
     result_after = null, status = 'in_progress', author = null, note = null, variable_changes = [],
   } = body;
+  const production_id = productionIdRaw === '' ? null : productionIdRaw;
+  const defect_type_id = defectTypeIdRaw === '' ? null : defectTypeIdRaw;
+  const after_production_id = afterProductionIdRaw === '' ? null : afterProductionIdRaw;
   const db = c.env.DB;
   const result = await db
     .prepare(
       `INSERT INTO defect_responses
-        (occurred_at, product_type, production_id, defect_type_id, description, condition_note, cause, action_taken, result_after, status, author, note)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
+        (occurred_at, product_type, production_id, defect_type_id, after_production_id, description, condition_note, cause, action_taken, result_after, status, author, note)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
     )
-    .bind(occurred_at, product_type, production_id, defect_type_id, description, condition_note, cause, action_taken, result_after, status, author, note)
+    .bind(occurred_at, product_type, production_id, defect_type_id, after_production_id, description, condition_note, cause, action_taken, result_after, status, author, note)
     .run();
   const id = result.meta.last_row_id;
   const inserts = await writeChanges(db, id, variable_changes);
@@ -181,10 +187,14 @@ app.put('/:id', async (c) => {
   const error = validateHeader(body);
   if (error) return c.json({ error }, 400);
   const {
-    occurred_at, product_type = null, production_id = null, defect_type_id = null,
+    occurred_at, product_type = null, production_id: productionIdRaw = null, defect_type_id: defectTypeIdRaw = null,
+    after_production_id: afterProductionIdRaw = null,
     description = null, condition_note = null, cause = null, action_taken = null,
     result_after = null, status = 'in_progress', author = null, note = null, variable_changes = [],
   } = body;
+  const production_id = productionIdRaw === '' ? null : productionIdRaw;
+  const defect_type_id = defectTypeIdRaw === '' ? null : defectTypeIdRaw;
+  const after_production_id = afterProductionIdRaw === '' ? null : afterProductionIdRaw;
   const db = c.env.DB;
   const existing = await db.prepare('SELECT id FROM defect_responses WHERE id = ?').bind(id).first();
   if (!existing) return c.json({ error: 'not_found' }, 404);
@@ -193,11 +203,11 @@ app.put('/:id', async (c) => {
   await db.batch([
     db
       .prepare(
-        `UPDATE defect_responses SET occurred_at=?, product_type=?, production_id=?, defect_type_id=?, description=?,
+        `UPDATE defect_responses SET occurred_at=?, product_type=?, production_id=?, defect_type_id=?, after_production_id=?, description=?,
           condition_note=?, cause=?, action_taken=?, result_after=?, status=?, author=?, note=?,
           updated_at=strftime('%Y-%m-%dT%H:%M:%fZ','now') WHERE id=?`
       )
-      .bind(occurred_at, product_type, production_id, defect_type_id, description, condition_note, cause, action_taken, result_after, status, author, note, id),
+      .bind(occurred_at, product_type, production_id, defect_type_id, after_production_id, description, condition_note, cause, action_taken, result_after, status, author, note, id),
     db.prepare('DELETE FROM defect_variable_changes WHERE defect_id = ?').bind(id),
     ...inserts,
   ]);

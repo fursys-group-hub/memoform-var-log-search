@@ -17,6 +17,23 @@ export function validateNumber(value, { required = false, min = null, max = null
   return null;
 }
 
+// 원료 중량(kg) 입력 정밀도 - 0.1g에 해당하는 0.0001kg 단위까지만 허용한다. 더 정밀한 값은 조용히
+// 반올림하지 않고 0.0001kg 단위로 입력하도록 안내한다(클라이언트 입력칸의 step과 동일한 값).
+export const WEIGHT_STEP = 0.0001;
+const WEIGHT_DIGITS = 4;
+
+export function validateWeightAmount(value, { required = false, label = '투입량' } = {}) {
+  const err = validateNumber(value, { required, min: 0, label });
+  if (err) return err;
+  const n = toFiniteNumber(value);
+  if (n === null) return null; // 빈 값(필수 아님)
+  const scaled = n * 10 ** WEIGHT_DIGITS;
+  if (Math.abs(scaled - Math.round(scaled)) > 1e-6) {
+    return `${label}은(는) 0.0001kg 단위로 입력하세요(소수 4자리까지).`;
+  }
+  return null;
+}
+
 // 고정 필드(카탈로그가 아닌 컬럼) 스펙 - 레시피 목표치, 검색 중요도(내부 필드명은 weight 유지) 등
 // 항목 수가 늘지 않는 값만. label은 사용자 화면/오류 문구에 그대로 노출된다.
 export const FIELD_SPECS = {

@@ -9,3 +9,9 @@ export function daysAgoLocal(n) {
   d.setDate(d.getDate() - n);
   return d.toLocaleDateString('en-CA');
 }
+
+// 신규 발포기록의 발포 시각 기본값(HH:MM, 로컬 벽시계) - 외부 날씨 참고값 조회 기준으로 쓴다.
+export function nowLocalTimeString() {
+  const d = new Date();
+  return `${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}`;
+}

@@ -8,8 +8,14 @@ import searchRoutes from './routes/search.js';
 import settingsRoutes from './routes/settings.js';
 import dashboardRoutes from './routes/dashboard.js';
 import defectsRoutes from './routes/defects.js';
+import blendDownloadsRoutes from './routes/blendDownloads.js';
+import blendBoardRoutes from './routes/blendBoard.js';
+import weatherRoutes from './routes/weather.js';
+import authRoutes from './routes/auth.js';
 
 const app = new Hono().basePath('/api');
+
+app.route('/auth', authRoutes);
 
 app.route('/recipes', recipesRoutes);
 app.route('/materials', materialsRoutes);
@@ -19,5 +25,8 @@ app.route('/search', searchRoutes);
 app.route('/settings', settingsRoutes);
 app.route('/dashboard', dashboardRoutes);
 app.route('/defects', defectsRoutes);
+app.route('/blend-downloads', blendDownloadsRoutes);
+app.route('/blend-board', blendBoardRoutes);
+app.route('/weather', weatherRoutes);
 
 export const onRequest = handle(app);

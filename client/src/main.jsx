@@ -4,6 +4,13 @@ import { BrowserRouter } from 'react-router-dom';
 import App from './App.jsx';
 import './styles.css';
 
+// 숫자 입력칸에 포커스가 있는 상태에서 마우스 휠을 돌리면 브라우저 기본 동작으로 값이 바뀐다 -
+// 포커스가 number 입력칸일 때는 휠이 오면 바로 포커스를 빼서 값이 바뀌지 않게 하고, 페이지는 그대로 스크롤되게 한다.
+window.addEventListener('wheel', () => {
+  const el = document.activeElement;
+  if (el && el.tagName === 'INPUT' && el.type === 'number') el.blur();
+}, { passive: true });
+
 ReactDOM.createRoot(document.getElementById('root')).render(
   <React.StrictMode>
     <BrowserRouter>

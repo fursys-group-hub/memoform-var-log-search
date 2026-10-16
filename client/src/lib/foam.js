@@ -1,7 +1,7 @@
 // Production/QuickEntry 공용 계산 - 실제 원료 합계와 Polyol/MDI/액비 중복 입력 방지용.
+import { POLYOL_ROLES, MDI_ROLES } from '../../../shared/foamRoles.js';
+export { POLYOL_ROLES, MDI_ROLES };
 export const ROLE_SUGGESTIONS = ['Base Polyol', 'Polyol', 'MDI', '첨가제', '촉매', '기타'];
-export const POLYOL_ROLES = ['Base Polyol', 'Polyol'];
-export const MDI_ROLES = ['MDI'];
 export const MISMATCH_TOLERANCE = 0.01;
 
 // 역할이 명시적으로 지정된 원료 행만 합산한다. 원료명으로 역할을 추정하지 않는다.
@@ -11,11 +11,25 @@ export function sumByRole(materials, roles) {
   return rows.reduce((s, m) => s + Number(m.amount), 0);
 }
 
-// 액비 = Polyol 합계 / MDI 합계 (원료 행 기준, 없으면 수동 입력값 사용). 분모 0은 계산 불가로 표시.
+// 액비 표시는 앱 전체(상세·입력·미리보기·계산·PNG)에서 'POL 100 : MDI x'로 통일한다.
+// x = MDI 중량 ÷ POL 중량 × 100. POL이 0 이하거나 값이 없으면 '계산 불가'와 이유를 보여준다.
+function roundRatio(n) {
+  return Math.round(n * 10000) / 10000;
+}
+// x = MDI/POL*100 값만 필요할 때(예: 두 기록 비교) - 계산할 수 없으면 null.
+export function computeLiquidRatioValue(polyol, mdi) {
+  if (polyol == null || mdi == null) return null;
+  const pol = Number(polyol);
+  const m = Number(mdi);
+  if (!Number.isFinite(pol) || !Number.isFinite(m) || !(pol > 0)) return null;
+  return roundRatio((m / pol) * 100);
+}
 export function computeLiquidRatioDisplay(polyol, mdi) {
-  if (polyol == null || mdi == null) return '계산 불가 (Polyol/MDI 값 없음)';
-  if (mdi === 0) return '계산 불가 (MDI가 0)';
-  return `${polyol} : ${mdi} = ${(polyol / mdi).toFixed(3)}`;
+  if (polyol == null || mdi == null) return '계산 불가 (POL/MDI 값 없음)';
+  const pol = Number(polyol);
+  if (!Number.isFinite(pol) || !Number.isFinite(Number(mdi))) return '계산 불가 (POL/MDI 값 없음)';
+  if (!(pol > 0)) return '계산 불가 (POL이 0 이하)';
+  return `POL 100 : MDI ${computeLiquidRatioValue(polyol, mdi)}`;
 }
 
 export function polyolMdiMismatch(materials, variables) {

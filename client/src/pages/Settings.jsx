@@ -1,17 +1,80 @@
 import { useEffect, useState } from 'react';
+import { useNavigate } from 'react-router-dom';
 import { api } from '../api/client.js';
 import ConfirmDialog from '../components/ConfirmDialog.jsx';
 import { validateField, validateNumber } from '../../../shared/validation.js';
+import { ROLE_SUGGESTIONS } from '../lib/foam.js';
+import { fixedWeightUnit, isNonMassUnit, WEIGHT_STEP } from '../lib/units.js';
+import { BOARD_PRODUCTS, BOARD_SEASONS } from '../lib/blendBoard.js';
+import { getSettingsToken, setSettingsToken } from '../lib/settingsAuth.js';
+import { formatKg } from '../lib/units.js';
+import { formatKstDisplay } from '../lib/kstDate.js';
+
+// 원료 수정 시 '사용 중인 기록' 목록(변경을 보류하고 보여줄 때)을 설정 탭 전환·페이지 이동 후
+// 돌아와도 유지하기 위한 모듈 스코프 캐시(새로고침하면 비워짐 - 그 정도는 요구되지 않았다).
+let materialImpactCache = null;
 
 const TABS = [
   { key: 'materials', label: '원료 관리' },
   { key: 'quality', label: '품질검사 항목' },
+  { key: 'quality-specs', label: '제품별 품질 규격' },
   { key: 'similarity', label: '검색 중요도 설정' },
   { key: 'defects', label: '불량유형 관리' },
+  { key: 'foam-size', label: '발포 사이즈·보정 설정' },
+  { key: 'board-mapping', label: '배합표 기본 위치' },
+  { key: 'weather-location', label: '온습도 조회 장소' },
+  { key: 'reactivate', label: '재활성화 리스트' },
+  { key: 'password', label: '비밀번호 설정' },
 ];
+
+// [발포 사이즈·보정 설정] - 치수(가로/세로)·보정계수는 양수만 허용한다(서버와 동일한 규칙).
+function validatePositive(value, label) {
+  const error = validateNumber(value, { required: true, label });
+  if (error) return error;
+  if (Number(value) <= 0) return `${label}은(는) 0보다 큰 값이어야 합니다.`;
+  return null;
+}
 
 export default function Settings() {
   const [tab, setTab] = useState('materials');
+  const [unlocked] = useState(() => !!getSettingsToken());
+  const [password, setPassword] = useState('');
+  const [loginError, setLoginError] = useState('');
+  const [loggingIn, setLoggingIn] = useState(false);
+
+  async function login(e) {
+    e.preventDefault();
+    setLoggingIn(true);
+    setLoginError('');
+    try {
+      const res = await api.post('/auth/login', { password });
+      setSettingsToken(res.token);
+      window.location.reload(); // 토큰이 반영된 상태로 모든 설정 데이터를 새로 불러온다.
+    } catch (err) {
+      setLoginError(err.message);
+      setLoggingIn(false);
+    }
+  }
+
+  if (!unlocked) {
+    return (
+      <div>
+        <div className="page-header">
+          <h1>설정</h1>
+          <p>설정 화면은 비밀번호로 보호됩니다.</p>
+        </div>
+        <form className="card" style={{ maxWidth: 360 }} onSubmit={login}>
+          {loginError && <div className="error-text">{loginError}</div>}
+          <div className="field">
+            <label htmlFor="settings-password">비밀번호</label>
+            <input id="settings-password" type="password" autoFocus value={password} onChange={(e) => setPassword(e.target.value)} />
+          </div>
+          <button className="btn-primary" type="submit" disabled={loggingIn || !password}>{loggingIn ? '확인 중…' : '확인'}</button>
+        </form>
+      </div>
+    );
+  }
+
   return (
     <div>
       <div className="page-header">
@@ -30,31 +93,385 @@ export default function Settings() {
       {tab === 'quality' && <QualityItemsPanel />}
       {tab === 'similarity' && <SimilarityPanel />}
       {tab === 'defects' && <DefectTypesPanel />}
+      {tab === 'foam-size' && <FoamSizePanel />}
+      {tab === 'quality-specs' && <QualitySpecsPanel />}
+      {tab === 'board-mapping' && <RecipeBoardMappingPanel />}
+      {tab === 'weather-location' && <WeatherLocationPanel />}
+      {tab === 'reactivate' && <ReactivatePanel />}
+      {tab === 'password' && <PasswordPanel />}
+    </div>
+  );
+}
+
+// 설정 화면 비밀번호(4자리 PIN)를 앱 안에서 바꾼다 - 바꾸면 이 토큰(현재 로그인)은 그대로 유지되고,
+// 다음 로그인부터 새 PIN이 적용된다.
+function PasswordPanel() {
+  const [currentPin, setCurrentPin] = useState('');
+  const [newPin, setNewPin] = useState('');
+  const [confirmPin, setConfirmPin] = useState('');
+  const [error, setError] = useState('');
+  const [saved, setSaved] = useState(false);
+  const [saving, setSaving] = useState(false);
+
+  async function changePin(e) {
+    e.preventDefault();
+    setError('');
+    setSaved(false);
+    if (!/^\d{4}$/.test(newPin)) { setError('새 PIN은 숫자 4자리로 입력하세요.'); return; }
+    if (newPin !== confirmPin) { setError('새 PIN이 서로 일치하지 않습니다.'); return; }
+    setSaving(true);
+    try {
+      // 바꾸기 전에 지금 PIN(또는 기존 비밀번호)이 맞는지 다시 확인한다 - 로그인된 화면을 잠깐 열어둔 채
+      // 자리를 비웠을 때 다른 사람이 그대로 바꾸지 못하게 한다.
+      await api.post('/auth/login', { password: currentPin });
+      await api.put('/auth/pin', { pin: newPin });
+      setCurrentPin(''); setNewPin(''); setConfirmPin('');
+      setSaved(true);
+    } catch (err) {
+      setError(err.message);
+    } finally {
+      setSaving(false);
+    }
+  }
+
+  return (
+    <div className="card" style={{ maxWidth: 360 }}>
+      <div className="section-title" style={{ marginTop: 0 }}>비밀번호 설정</div>
+      <p className="hint-text" style={{ marginTop: -4 }}>설정 화면 진입에 쓰는 비밀번호를 숫자 4자리 PIN으로 바꿉니다.</p>
+      {error && <div className="error-text">{error}</div>}
+      {saved && !error && <p className="hint-text" style={{ color: 'var(--ok)' }}>PIN이 변경되었습니다.</p>}
+      <form onSubmit={changePin}>
+        <div className="field">
+          <label htmlFor="pw-current">현재 비밀번호</label>
+          <input id="pw-current" type="password" value={currentPin} onChange={(e) => setCurrentPin(e.target.value)} autoComplete="off" />
+        </div>
+        <div className="field">
+          <label htmlFor="pw-new">새 PIN (숫자 4자리)</label>
+          <input
+            id="pw-new" type="password" inputMode="numeric" pattern="\d{4}" maxLength={4} autoComplete="off"
+            value={newPin} onChange={(e) => setNewPin(e.target.value.replace(/\D/g, '').slice(0, 4))}
+          />
+        </div>
+        <div className="field">
+          <label htmlFor="pw-confirm">새 PIN 확인</label>
+          <input
+            id="pw-confirm" type="password" inputMode="numeric" pattern="\d{4}" maxLength={4} autoComplete="off"
+            value={confirmPin} onChange={(e) => setConfirmPin(e.target.value.replace(/\D/g, '').slice(0, 4))}
+          />
+        </div>
+        <button className="btn-primary" type="submit" disabled={saving || !currentPin || newPin.length !== 4 || confirmPin.length !== 4}>
+          {saving ? '변경 중…' : 'PIN 변경'}
+        </button>
+      </form>
+    </div>
+  );
+}
+
+// 비활성 레시피(재활성화/최종 삭제)와 삭제된 계산 이력(복원)을 모아 관리한다 - 레시피/계산 확정 기록의
+// 정상 목록에는 보이지 않는 항목을 여기서만 다룬다.
+function ReactivatePanel() {
+  const [recipes, setRecipes] = useState([]);
+  const [recipesError, setRecipesError] = useState('');
+  const [deletedCalcs, setDeletedCalcs] = useState([]);
+  const [calcError, setCalcError] = useState('');
+  const [confirmPurge, setConfirmPurge] = useState(null); // { id, name, production_count }
+  const [confirmCalcPurge, setConfirmCalcPurge] = useState(null); // 최종 삭제할 계산 이력 행
+  const [calcDetail, setCalcDetail] = useState(null);
+  const [error, setError] = useState('');
+
+  function loadRecipes() { api.get('/recipes/inactive-list').then(setRecipes).catch((e) => setRecipesError(e.message)); }
+  function loadDeletedCalcs() { api.get('/blend-downloads/deleted').then(setDeletedCalcs).catch((e) => setCalcError(e.message)); }
+  useEffect(() => { loadRecipes(); loadDeletedCalcs(); }, []);
+
+  async function reactivateRecipe(r) {
+    setError('');
+    try { await api.put(`/recipes/${r.id}/reactivate`); loadRecipes(); } catch (e) { setError(e.message); }
+  }
+  async function purgeRecipe() {
+    const r = confirmPurge;
+    setConfirmPurge(null);
+    try { await api.del(`/recipes/${r.id}/purge`); loadRecipes(); } catch (e) { setError(e.message); }
+  }
+  async function restoreCalc(row) {
+    setError('');
+    try { await api.put(`/blend-downloads/${row.id}/restore`); loadDeletedCalcs(); } catch (e) { setError(e.message); }
+  }
+  async function purgeCalc() {
+    const row = confirmCalcPurge;
+    setConfirmCalcPurge(null);
+    try { await api.del(`/blend-downloads/${row.id}`); loadDeletedCalcs(); } catch (e) { setError(e.message); }
+  }
+
+  return (
+    <div>
+      {error && <div className="error-text">{error}</div>}
+
+      <div className="card">
+        <div className="section-title" style={{ marginTop: 0 }}>비활성 레시피</div>
+        {recipesError && <div className="error-text">{recipesError}</div>}
+        {recipes.length === 0 ? <p className="empty">비활성화된 레시피가 없습니다.</p> : (
+          <table>
+            <thead><tr><th>명칭</th><th>비활성화 일시</th><th>연결된 생산기록</th><th></th></tr></thead>
+            <tbody>
+              {recipes.map((r) => (
+                <tr key={r.id}>
+                  <td>{r.name}</td>
+                  <td>{r.deactivated_at || r.updated_at ? formatKstDisplay(r.deactivated_at || r.updated_at) : '-'}</td>
+                  <td>{r.production_count}건</td>
+                  <td>
+                    <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
+                      <button className="btn-ghost" onClick={() => reactivateRecipe(r)}>재활성화</button>
+                      <button className="btn-danger" onClick={() => setConfirmPurge(r)}>최종 삭제</button>
+                    </div>
+                  </td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        )}
+      </div>
+
+      <div className="card">
+        <div className="section-title" style={{ marginTop: 0 }}>삭제된 계산 이력</div>
+        <p className="hint-text" style={{ marginTop: -4 }}>복원 가능한 삭제입니다. 원본 계산값은 그대로 보존됩니다.</p>
+        {calcError && <div className="error-text">{calcError}</div>}
+        {deletedCalcs.length === 0 ? <p className="empty">삭제된 계산 이력이 없습니다.</p> : (
+          <table>
+            <thead><tr><th>확정 일시</th><th>제품</th><th>기준명</th><th>삭제 일시</th><th>삭제 사유</th><th>작업자</th><th></th></tr></thead>
+            <tbody>
+              {deletedCalcs.map((row) => (
+                <tr key={row.id}>
+                  <td>{formatKstDisplay(row.downloaded_at)}</td>
+                  <td>{row.product_type || '-'}</td>
+                  <td>{row.base_name || '-'}</td>
+                  <td>{formatKstDisplay(row.deleted_at)}</td>
+                  <td>{row.delete_reason || '-'}</td>
+                  <td>{row.deleted_by || '-'}</td>
+                  <td>
+                    <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
+                      <button className="btn-ghost" onClick={() => setCalcDetail(row)}>상세</button>
+                      <button className="btn-primary" onClick={() => restoreCalc(row)}>복원</button>
+                      <button className="btn-danger" onClick={() => setConfirmCalcPurge(row)}>최종 삭제</button>
+                    </div>
+                  </td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        )}
+      </div>
+
+      <ConfirmDialog
+        open={!!confirmPurge}
+        title="레시피 최종 삭제"
+        message={confirmPurge ? `'${confirmPurge.name}'을(를) 완전히 삭제합니다. 연결된 생산기록 ${confirmPurge.production_count}건의 배합·조건·품질 데이터와 당시 레시피 이름은 그대로 보존되며, 이 레시피 자체는 되돌릴 수 없이 삭제됩니다. 계속할까요?` : ''}
+        continueLabel="취소" discardLabel="최종 삭제"
+        onContinue={() => setConfirmPurge(null)}
+        onDiscard={purgeRecipe}
+      />
+      <ConfirmDialog
+        open={!!confirmCalcPurge}
+        title="계산 이력 최종 삭제"
+        message={confirmCalcPurge ? `${formatKstDisplay(confirmCalcPurge.downloaded_at)} · ${confirmCalcPurge.product_type || '-'} · ${confirmCalcPurge.base_name || '-'} 계산 이력을 완전히 삭제합니다. 복원할 수 없습니다. 계속할까요?` : ''}
+        continueLabel="취소" discardLabel="최종 삭제"
+        onContinue={() => setConfirmCalcPurge(null)}
+        onDiscard={purgeCalc}
+      />
+
+      {calcDetail && (
+        <div className="modal-backdrop" onClick={() => setCalcDetail(null)}>
+          <div className="modal" onClick={(e) => e.stopPropagation()}>
+            <h2>계산 이력 상세</h2>
+            <p style={{ fontSize: 13 }}>
+              {formatKstDisplay(calcDetail.downloaded_at)} · {calcDetail.ref_type === 'recipe' ? '레시피' : '시험발포'} · {calcDetail.product_type || '-'} · {calcDetail.base_name || '-'} · 작업자 {calcDetail.worker || '-'}
+            </p>
+            <p style={{ fontSize: 12, color: 'var(--text-muted)' }}>삭제: {formatKstDisplay(calcDetail.deleted_at)} · 사유: {calcDetail.delete_reason || '-'} · 작업자: {calcDetail.deleted_by || '-'}</p>
+            {(calcDetail.results || []).length === 0 ? <p className="empty">저장된 계산 결과가 없습니다.</p> : (
+              <table>
+                <thead><tr><th>구분</th><th>POL kg</th><th>MDI kg</th></tr></thead>
+                <tbody>
+                  {calcDetail.results.map((r) => (
+                    <tr key={r.label}><td>{r.label}</td><td>{r.polKg != null ? formatKg(r.polKg) : '-'}</td><td>{r.mdiKg != null ? formatKg(r.mdiKg) : '-'}</td></tr>
+                  ))}
+                </tbody>
+              </table>
+            )}
+            <div className="modal-actions">
+              <button className="btn-ghost" onClick={() => setCalcDetail(null)}>닫기</button>
+            </div>
+          </div>
+        </div>
+      )}
     </div>
   );
 }
 
 function MaterialsPanel() {
+  const navigate = useNavigate();
   const [list, setList] = useState([]);
-  const [form, setForm] = useState({ name: '', code: '', unit: 'kg' });
+  const [form, setForm] = useState({ name: '', code: '', unit: 'kg', default_role: '' });
+  const [draft, setDraft] = useState({}); // id -> default_role 편집 초안(적용 전까지 서버로 안 보냄)
+  const [status, setStatus] = useState({});
   const [error, setError] = useState('');
   const [confirmTarget, setConfirmTarget] = useState(null);
+  const [editingMaterial, setEditingMaterial] = useState(null); // { id, name, code, unit }
+  const [editError, setEditError] = useState('');
+  const [editSaving, setEditSaving] = useState(false);
+  const [pendingBulkConfirm, setPendingBulkConfirm] = useState(null); // { id, originalName, payload, original, impact }
+  const [impactView, setImpactView] = useState(() => materialImpactCache); // 모듈 캐시에서 복원
+  const [baselineEditing, setBaselineEditing] = useState(null); // { material, rows } - 하위 항목 기준값
+  const [baselineError, setBaselineError] = useState('');
+  const [baselineSaving, setBaselineSaving] = useState(false);
 
-  function load() { api.get('/materials?include_inactive=1').then(setList).catch((e) => setError(e.message)); }
+  function load() {
+    api.get('/materials?include_inactive=1').then((rows) => {
+      setList(rows);
+      setDraft(Object.fromEntries(rows.map((m) => [m.id, m.default_role || ''])));
+    }).catch((e) => setError(e.message));
+  }
   useEffect(load, []);
 
   async function add() {
     if (!form.name.trim()) return;
     try {
       await api.post('/materials', form);
-      setForm({ name: '', code: '', unit: 'kg' });
+      setForm({ name: '', code: '', unit: 'kg', default_role: '' });
       load();
     } catch (e) { setError(e.message); }
   }
 
+  // 원료의 역할은 여기(설정)에서만 지정한다 - 생산기록/레시피 화면은 이 값을 읽기 전용으로 표시만 한다.
+  async function applyRole(m) {
+    setStatus((s) => ({ ...s, [m.id]: 'saving' }));
+    try {
+      await api.put(`/materials/${m.id}`, { name: m.name, code: m.code, unit: m.unit, is_active: m.is_active, default_role: draft[m.id] || null });
+      setStatus((s) => ({ ...s, [m.id]: 'saved' }));
+      load();
+    } catch (e) {
+      setStatus((s) => ({ ...s, [m.id]: 'error' }));
+      setError(e.message);
+    }
+  }
+
   async function toggleActive(m) {
-    await api.put(`/materials/${m.id}`, { name: m.name, code: m.code, unit: m.unit, is_active: m.is_active ? 0 : 1 });
+    await api.put(`/materials/${m.id}`, { name: m.name, code: m.code, unit: m.unit, is_active: m.is_active ? 0 : 1, default_role: m.default_role });
     load();
+  }
+
+  function openEditMaterial(m) {
+    setEditError('');
+    setEditingMaterial({ id: m.id, name: m.name, code: m.code || '', unit: m.unit });
+  }
+
+  async function saveMaterialEdit(id, payload, original) {
+    await api.put(`/materials/${id}`, { ...payload, is_active: original.is_active, default_role: original.default_role });
+    setEditingMaterial(null);
+    setPendingBulkConfirm(null);
+    load();
+  }
+
+  // 원료명 등은 어디서나 material_id로 실시간 조회하므로, 수정하면 이미 저장된 레시피·생산기록
+  // 표시에도 즉시 반영된다 - 그래서 수정 전에 사용 현황을 확인하고, 사용 중이면 반드시 확인을 받는다.
+  async function submitMaterialEdit() {
+    const name = editingMaterial.name.trim();
+    if (!name) { setEditError('원료명을 입력하세요.'); return; }
+    const original = list.find((m) => m.id === editingMaterial.id);
+    const payload = { name, code: editingMaterial.code || null, unit: editingMaterial.unit || 'kg' };
+    const changed = !original || original.name !== payload.name || (original.code || '') !== (payload.code || '') || original.unit !== payload.unit;
+    if (!changed) { setEditingMaterial(null); return; }
+    setEditSaving(true);
+    try {
+      const impact = await api.get(`/materials/${editingMaterial.id}/impact`);
+      const used = impact.recipes.length > 0 || impact.productions.length > 0 || impact.parentMaterials.length > 0;
+      if (used) {
+        setPendingBulkConfirm({ id: editingMaterial.id, originalName: original.name, payload, original, impact });
+        return;
+      }
+      await saveMaterialEdit(editingMaterial.id, payload, original);
+    } catch (e) {
+      setEditError(e.message);
+    } finally {
+      setEditSaving(false);
+    }
+  }
+
+  async function confirmBulkChange() {
+    const { id, payload, original } = pendingBulkConfirm;
+    setEditSaving(true);
+    try {
+      await saveMaterialEdit(id, payload, original);
+    } catch (e) {
+      setEditError(e.message);
+    } finally {
+      setEditSaving(false);
+    }
+  }
+
+  // '일괄 변경'을 원하지 않으면: 수정은 취소하고, 대신 지금 쓰이고 있는 곳의 목록을 보여준다.
+  // 이 목록은 설정 탭을 옮기거나 레시피·기록 화면에 갔다가 돌아와도 그대로 남아있어야 한다.
+  function declineBulkChange() {
+    const { originalName, impact } = pendingBulkConfirm;
+    setPendingBulkConfirm(null);
+    setEditingMaterial(null);
+    setEditSaving(false);
+    const view = { materialName: originalName, recipes: impact.recipes, productions: impact.productions, parentMaterials: impact.parentMaterials };
+    materialImpactCache = view;
+    setImpactView(view);
+  }
+
+  function closeImpactView() {
+    materialImpactCache = null;
+    setImpactView(null);
+  }
+
+  // 하위 항목 '기준값'(모든 레시피의 기본값). 여기서 바꾸면 레시피에서 따로 수정하지 않은 레시피에 반영된다.
+  async function openBaseline(m) {
+    setBaselineError('');
+    const detail = await api.get(`/materials/${m.id}`);
+    const rows = (detail.components || []).map((c) => ({ material_id: c.component_material_id, name: c.component_name, amount: c.amount, unit: fixedWeightUnit(c.unit) }));
+    setBaselineEditing({ material: m, rows: rows.concat([{ material_id: '', name: '', amount: '', unit: 'kg' }]) });
+  }
+
+  function updateBaselineRow(idx, k, v) {
+    setBaselineEditing((be) => {
+      const rows = [...be.rows];
+      const row = { ...rows[idx], [k]: v };
+      if (k === 'name') {
+        const match = list.find((x) => x.name.toLowerCase() === v.trim().toLowerCase());
+        row.material_id = match ? match.id : '';
+        row.unit = fixedWeightUnit(match?.unit);
+      }
+      rows[idx] = row;
+      if (idx === rows.length - 1 && v) rows.push({ material_id: '', name: '', amount: '', unit: 'kg' });
+      return { ...be, rows };
+    });
+  }
+
+  function removeBaselineRow(idx) {
+    setBaselineEditing((be) => {
+      const rows = be.rows.filter((_, i) => i !== idx);
+      return { ...be, rows: rows.length ? rows : [{ material_id: '', name: '', amount: '', unit: 'kg' }] };
+    });
+  }
+
+  async function saveBaseline() {
+    const rows = baselineEditing.rows.filter((r) => r.name.trim() && r.amount !== '');
+    if (rows.some((r) => !r.material_id)) {
+      const bad = rows.find((r) => !r.material_id);
+      setBaselineError(`'${bad.name}'은(는) 등록된 원료가 아닙니다. 먼저 원료로 추가한 뒤 선택하세요.`);
+      return;
+    }
+    setBaselineSaving(true);
+    try {
+      await api.put(`/materials/${baselineEditing.material.id}/components`, {
+        components: rows.map((r) => ({ material_id: r.material_id, amount: Number(r.amount), unit: r.unit || 'kg' })),
+      });
+      setBaselineEditing(null);
+    } catch (e) {
+      setBaselineError(e.message);
+    } finally {
+      setBaselineSaving(false);
+    }
   }
 
   async function doRemove() {
@@ -65,25 +482,82 @@ function MaterialsPanel() {
     if (res.mode === 'deactivated') alert('이 원료는 레시피/생산기록에서 사용 중이라 삭제 대신 사용중지 처리했습니다. (사용 기록은 그대로 보존됩니다)');
   }
 
+  const statusText = (id) => status[id] === 'error' ? '저장 실패' : status[id] === 'saving' ? '저장 중…' : status[id] === 'saved' ? '저장됨' : '';
+
   return (
     <div className="card">
       {error && <div className="error-text">{error}</div>}
+      <p className="hint-text">원료 역할(Polyol/MDI 등)은 이 화면에서만 지정합니다. 생산기록·레시피 화면에는 여기서 저장한 값이 자동으로 표시되며, 거기서는 수정할 수 없습니다.</p>
+
+      {impactView && (
+        <div className="card" style={{ marginBottom: 16, borderColor: 'var(--primary)' }}>
+          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: 8 }}>
+            <div className="section-title" style={{ marginTop: 0 }}>'{impactView.materialName}' 수정을 취소했습니다 - 사용 중인 기록</div>
+            <button className="btn-ghost" onClick={closeImpactView}>목록 닫기</button>
+          </div>
+          <p className="hint-text">원료 정보는 변경하지 않았습니다. 아래 레시피·생산기록에서 이 원료가 사용되고 있습니다. 눌러서 바로 확인·수정할 수 있습니다.</p>
+          {impactView.recipes.length === 0 && impactView.productions.length === 0 && impactView.parentMaterials.length === 0 && (
+            <p className="empty">사용 중인 기록이 없습니다.</p>
+          )}
+          {impactView.recipes.length > 0 && (
+            <>
+              <label>레시피 ({impactView.recipes.length}건)</label>
+              {impactView.recipes.map((r) => (
+                <div key={r.id} className="mat-card" style={{ cursor: 'pointer' }} onClick={() => navigate(`/recipes?open=${r.id}`)}>{r.name}</div>
+              ))}
+            </>
+          )}
+          {impactView.productions.length > 0 && (
+            <>
+              <label>생산기록 ({impactView.productions.length}건)</label>
+              {impactView.productions.map((p) => (
+                <div
+                  key={p.id} className="mat-card" style={{ cursor: 'pointer' }}
+                  onClick={() => navigate(`/records/${p.id}`, { state: { from: 'material-impact' } })}
+                >
+                  {p.production_date} · {p.product_type || '-'} · 시편 {p.specimen_no || p.lot || '-'}
+                </div>
+              ))}
+            </>
+          )}
+          {impactView.parentMaterials.length > 0 && (
+            <>
+              <label>다른 원료의 하위 항목으로 쓰임 ({impactView.parentMaterials.length}건)</label>
+              {impactView.parentMaterials.map((pm) => (
+                <div key={pm.id} className="mat-card">{pm.name} — 레시피 화면에서 해당 원료의 [하위 항목]으로 조정하세요.</div>
+              ))}
+            </>
+          )}
+        </div>
+      )}
+
+      <datalist id="material-role-options">{ROLE_SUGGESTIONS.map((r) => <option key={r} value={r} />)}</datalist>
       <div className="grid grid-3">
         <div className="field"><label>원료명</label><input value={form.name} onChange={(e) => setForm((f) => ({ ...f, name: e.target.value }))} /></div>
         <div className="field"><label>코드</label><input value={form.code} onChange={(e) => setForm((f) => ({ ...f, code: e.target.value }))} /></div>
         <div className="field"><label>단위</label><input value={form.unit} onChange={(e) => setForm((f) => ({ ...f, unit: e.target.value }))} /></div>
+        <div className="field"><label>역할</label><input list="material-role-options" value={form.default_role} onChange={(e) => setForm((f) => ({ ...f, default_role: e.target.value }))} /></div>
       </div>
       <button className="btn-primary" onClick={add}>추가</button>
 
       <div className="desktop-only-table">
         <table style={{ marginTop: 16 }}>
-          <thead><tr><th>원료명</th><th>코드</th><th>단위</th><th>상태</th><th></th></tr></thead>
+          <thead><tr><th>원료명</th><th>코드</th><th>단위</th><th>역할</th><th>상태</th><th></th></tr></thead>
           <tbody>
             {list.map((m) => (
               <tr key={m.id}>
                 <td>{m.name}</td><td>{m.code}</td><td>{m.unit}</td>
+                <td>
+                  <span style={{ display: 'flex', gap: 4, alignItems: 'center' }}>
+                    <input list="material-role-options" style={{ width: 100 }} value={draft[m.id] ?? ''} onChange={(e) => setDraft((d) => ({ ...d, [m.id]: e.target.value }))} />
+                    <button className="btn-ghost" style={{ padding: '4px 8px', fontSize: 12 }} onClick={() => applyRole(m)}>적용</button>
+                    <span style={{ fontSize: 11, color: status[m.id] === 'error' ? 'var(--danger)' : 'var(--text-muted)' }}>{statusText(m.id)}</span>
+                  </span>
+                </td>
                 <td><span className={`badge ${m.is_active ? 'badge-ok' : ''}`}>{m.is_active ? '사용' : '중지'}</span></td>
-                <td style={{ display: 'flex', gap: 6 }}>
+                <td style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
+                  <button className="btn-ghost" onClick={() => openEditMaterial(m)}>수정</button>
+                  <button className="btn-ghost" onClick={() => openBaseline(m)}>하위 기준값</button>
                   <button className="btn-ghost" onClick={() => toggleActive(m)}>{m.is_active ? '중지' : '재사용'}</button>
                   <button className="btn-danger" onClick={() => setConfirmTarget(m)}>삭제</button>
                 </td>
@@ -101,7 +575,14 @@ function MaterialsPanel() {
             </div>
             <div className="setting-card-row"><span>코드</span><span>{m.code || '-'}</span></div>
             <div className="setting-card-row"><span>단위</span><span>{m.unit}</span></div>
+            <div className="setting-card-row">
+              <span>역할</span>
+              <input list="material-role-options" style={{ width: 110 }} value={draft[m.id] ?? ''} onChange={(e) => setDraft((d) => ({ ...d, [m.id]: e.target.value }))} />
+            </div>
+            {status[m.id] && <div className="hint-text" style={{ color: status[m.id] === 'error' ? 'var(--danger)' : undefined }}>{statusText(m.id)}</div>}
             <div className="mat-card-actions">
+              <button className="btn-ghost" onClick={() => applyRole(m)}>역할 적용</button>
+              <button className="btn-ghost" onClick={() => openEditMaterial(m)}>수정</button>
               <button className="btn-ghost" onClick={() => toggleActive(m)}>{m.is_active ? '중지' : '재사용'}</button>
               <button className="btn-danger" onClick={() => setConfirmTarget(m)}>삭제</button>
             </div>
@@ -116,6 +597,69 @@ function MaterialsPanel() {
         continueLabel="취소" discardLabel="삭제"
         onContinue={() => setConfirmTarget(null)}
         onDiscard={doRemove}
+      />
+
+      {editingMaterial && (
+        <div className="modal-backdrop" onClick={() => setEditingMaterial(null)}>
+          <div className="modal" onClick={(e) => e.stopPropagation()} style={{ maxWidth: 420 }}>
+            <h2>원료 수정</h2>
+            {editError && <div className="error-text">{editError}</div>}
+            <div className="field"><label>원료명</label><input value={editingMaterial.name} onChange={(e) => setEditingMaterial((m) => ({ ...m, name: e.target.value }))} /></div>
+            <div className="field"><label>코드</label><input value={editingMaterial.code} onChange={(e) => setEditingMaterial((m) => ({ ...m, code: e.target.value }))} /></div>
+            <div className="field"><label>단위</label><input value={editingMaterial.unit} onChange={(e) => setEditingMaterial((m) => ({ ...m, unit: e.target.value }))} /></div>
+            <p className="hint-text">레시피·생산기록에서 사용 중이면, 저장 전에 일괄 반영할지 확인합니다.</p>
+            <div className="modal-actions">
+              <button className="btn-ghost" onClick={() => setEditingMaterial(null)} disabled={editSaving}>취소</button>
+              <button className="btn-primary" onClick={submitMaterialEdit} disabled={editSaving}>{editSaving ? '확인 중…' : '저장'}</button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {baselineEditing && (
+        <div className="modal-backdrop" onClick={() => setBaselineEditing(null)}>
+          <div className="modal" onClick={(e) => e.stopPropagation()}>
+            <h2>'{baselineEditing.material.name}' 하위 항목 기준값</h2>
+            <p className="hint-text">
+              여기서 바꾸면 기준값이 바뀌어, 레시피에서 따로 수정하지 않은 레시피에 반영됩니다. 레시피에서 바꾼 값은 그 레시피에만 남습니다.
+              하위 원료는 이미 등록된 원료만 선택할 수 있습니다.
+            </p>
+            {baselineError && <div className="error-text">{baselineError}</div>}
+            <datalist id="baseline-material-options">
+              {list.filter((x) => x.id !== baselineEditing.material.id).map((x) => <option key={x.id} value={x.name} />)}
+            </datalist>
+            {baselineEditing.rows.map((r, idx) => (
+              <div className="material-row" key={idx}>
+                <input list="baseline-material-options" placeholder="하위 원료명" aria-label={`하위 원료명 ${idx + 1}`} value={r.name} onChange={(e) => updateBaselineRow(idx, 'name', e.target.value)} />
+                <input type="number" step={WEIGHT_STEP} placeholder="투입량" aria-label={`하위 투입량 ${idx + 1}`} value={r.amount} onChange={(e) => updateBaselineRow(idx, 'amount', e.target.value)} />
+                {isNonMassUnit(r.unit) ? (
+                  <span style={{ fontSize: 12, color: 'var(--danger)', minWidth: 60 }}>{r.unit} ⚠</span>
+                ) : (
+                  <span style={{ fontSize: 13, color: 'var(--text-muted)', minWidth: 30 }}>kg</span>
+                )}
+                <button className="btn-danger" onClick={() => removeBaselineRow(idx)}>x</button>
+              </div>
+            ))}
+            <div className="modal-actions">
+              <button className="btn-ghost" onClick={() => setBaselineEditing(null)} disabled={baselineSaving}>닫기</button>
+              <button className="btn-primary" onClick={saveBaseline} disabled={baselineSaving}>{baselineSaving ? '저장 중…' : '저장'}</button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      <ConfirmDialog
+        open={!!pendingBulkConfirm}
+        title="원료 정보 변경 확인"
+        message={
+          pendingBulkConfirm
+            ? `'${pendingBulkConfirm.originalName}' 원료는 레시피 ${pendingBulkConfirm.impact.recipes.length}건, 생산기록 ${pendingBulkConfirm.impact.productions.length}건에서 사용 중입니다. 지금 수정하면 해당 레시피·생산기록에도 즉시 반영됩니다(과거 기록의 표시 내용이 함께 바뀝니다). 일괄 변경하시겠습니까? '변경하지 않음'을 선택하면 수정하지 않고 사용 중인 레시피·생산기록 목록을 보여드립니다.`
+            : ''
+        }
+        continueLabel="변경하지 않음"
+        discardLabel="일괄 변경"
+        onContinue={declineBulkChange}
+        onDiscard={confirmBulkChange}
       />
     </div>
   );
@@ -175,7 +719,14 @@ function QualityItemsPanel() {
   }
 
   async function toggleActive(item) {
-    await api.put(`/settings/quality-items/${item.id}`, { label: item.label, unit: item.unit, data_type: item.data_type, is_active: item.is_active ? 0 : 1, min_value: item.min_value, max_value: item.max_value });
+    await api.put(`/settings/quality-items/${item.id}`, { label: item.label, unit: item.unit, data_type: item.data_type, is_active: item.is_active ? 0 : 1, min_value: item.min_value, max_value: item.max_value, is_required: item.is_required });
+    load();
+  }
+
+  // '필수' 항목은 값이 비어있으면 품질검사 화면에서 자동 합격 판정안을 내지 않는다(미완료 처리).
+  // 값이 있는데 승인 규격만 없으면 막지 않고, 범위 판정은 참고로만 안내한다.
+  async function toggleRequired(item) {
+    await api.put(`/settings/quality-items/${item.id}`, { label: item.label, unit: item.unit, data_type: item.data_type, is_active: item.is_active, min_value: item.min_value, max_value: item.max_value, is_required: item.is_required ? 0 : 1 });
     load();
   }
 
@@ -196,14 +747,16 @@ function QualityItemsPanel() {
             <option value="number">숫자</option>
             <option value="text">텍스트</option>
             <option value="pass_fail">합불</option>
+            <option value="issue_check">이상유무(미확인/이상없음/이상있음)</option>
           </select>
         </div>
       </div>
       <button className="btn-primary" onClick={add}>추가</button>
+      <p className="hint-text">'필수'로 지정한 숫자 항목은 값이 비어있거나 허용범위(규격)가 없으면 품질검사 화면에서 합격 판정안을 자동으로 제안하지 않습니다(검사자가 직접 판정).</p>
 
       <div className="desktop-only-table">
         <table style={{ marginTop: 16 }}>
-          <thead><tr><th>항목명</th><th>단위</th><th>유형</th><th>허용범위</th><th>사용</th><th>상태</th></tr></thead>
+          <thead><tr><th>항목명</th><th>단위</th><th>유형</th><th>허용범위</th><th>필수</th><th>사용</th><th>상태</th></tr></thead>
           <tbody>
             {list.map((i) => (
               <tr key={i.id}>
@@ -218,6 +771,7 @@ function QualityItemsPanel() {
                     </span>
                   ) : ''}
                 </td>
+                <td>{i.data_type === 'number' && <input type="checkbox" checked={!!i.is_required} onChange={() => toggleRequired(i)} />}</td>
                 <td><span className={`badge ${i.is_active ? 'badge-ok' : ''}`}>{i.is_active ? '사용' : '중지'}</span></td>
                 <td style={{ fontSize: 12, color: status[i.id] === 'error' ? 'var(--danger)' : 'var(--text-muted)' }}>
                   {statusText(i.id)}
@@ -237,14 +791,20 @@ function QualityItemsPanel() {
             </div>
             <div className="setting-card-row"><span>유형</span><span>{i.data_type}</span></div>
             {i.data_type === 'number' && (
-              <div className="setting-card-row">
-                <span>허용범위</span>
-                <span style={{ display: 'flex', gap: 4 }}>
-                  <input type="number" step="any" style={{ width: 70 }} value={draft[i.id]?.min_value ?? ''} onChange={(e) => setDraft((d) => ({ ...d, [i.id]: { ...d[i.id], min_value: e.target.value } }))} />
-                  ~
-                  <input type="number" step="any" style={{ width: 70 }} value={draft[i.id]?.max_value ?? ''} onChange={(e) => setDraft((d) => ({ ...d, [i.id]: { ...d[i.id], max_value: e.target.value } }))} />
-                </span>
-              </div>
+              <>
+                <div className="setting-card-row">
+                  <span>허용범위</span>
+                  <span style={{ display: 'flex', gap: 4 }}>
+                    <input type="number" step="any" style={{ width: 70 }} value={draft[i.id]?.min_value ?? ''} onChange={(e) => setDraft((d) => ({ ...d, [i.id]: { ...d[i.id], min_value: e.target.value } }))} />
+                    ~
+                    <input type="number" step="any" style={{ width: 70 }} value={draft[i.id]?.max_value ?? ''} onChange={(e) => setDraft((d) => ({ ...d, [i.id]: { ...d[i.id], max_value: e.target.value } }))} />
+                  </span>
+                </div>
+                <div className="setting-card-row">
+                  <span>필수</span>
+                  <input type="checkbox" checked={!!i.is_required} onChange={() => toggleRequired(i)} />
+                </div>
+              </>
             )}
             {status[i.id] && <div className="hint-text" style={{ color: status[i.id] === 'error' ? 'var(--danger)' : undefined }}>{statusText(i.id)}</div>}
             <div className="mat-card-actions">
@@ -454,6 +1014,414 @@ function DefectTypesPanel() {
             </div>
           </div>
         ))}
+      </div>
+    </div>
+  );
+}
+
+function FoamSizePanel() {
+  const [sizes, setSizes] = useState([]);
+  const [draft, setDraft] = useState({}); // size -> { width_cm, depth_cm } 편집 초안(적용 전까지 서버로 안 보냄)
+  const [status, setStatus] = useState({});
+  const [rowError, setRowError] = useState({});
+  const [corrections, setCorrections] = useState([]);
+  const [corrForm, setCorrForm] = useState({ product_type: '', size: 'S', factor: '', measured_at: '', note: '' });
+  const [corrError, setCorrError] = useState('');
+
+  function loadSizes() {
+    api.get('/settings/foam-sizes').then((rows) => {
+      setSizes(rows);
+      setDraft(Object.fromEntries(rows.map((r) => [r.size, { width_cm: r.width_cm ?? '', depth_cm: r.depth_cm ?? '' }])));
+    }).catch(() => {});
+  }
+  function loadCorrections() { api.get('/settings/foam-correction').then(setCorrections).catch(() => {}); }
+  useEffect(() => { loadSizes(); loadCorrections(); }, []);
+
+  async function applySize(size) {
+    const d = draft[size];
+    const err = validatePositive(d.width_cm, '가로') || validatePositive(d.depth_cm, '세로');
+    if (err) { setStatus((s) => ({ ...s, [size]: 'error' })); setRowError((s) => ({ ...s, [size]: err })); return; }
+    setStatus((s) => ({ ...s, [size]: 'saving' }));
+    try {
+      await api.put(`/settings/foam-sizes/${size}`, { width_cm: Number(d.width_cm), depth_cm: Number(d.depth_cm) });
+      setStatus((s) => ({ ...s, [size]: 'saved' }));
+      setRowError((s) => ({ ...s, [size]: '' }));
+      loadSizes();
+    } catch (e) {
+      setStatus((s) => ({ ...s, [size]: 'error' }));
+      setRowError((s) => ({ ...s, [size]: e.message }));
+    }
+  }
+
+  async function addCorrection() {
+    const product_type = corrForm.product_type.trim();
+    if (!product_type) { setCorrError('제품구분을 입력하세요.'); return; }
+    const err = validatePositive(corrForm.factor, '보정계수');
+    if (err) { setCorrError(err); return; }
+    try {
+      await api.post('/settings/foam-correction', {
+        product_type, size: corrForm.size, factor: Number(corrForm.factor),
+        measured_at: corrForm.measured_at || null, note: corrForm.note || null,
+      });
+      setCorrForm({ product_type: '', size: 'S', factor: '', measured_at: '', note: '' });
+      setCorrError('');
+      loadCorrections();
+    } catch (e) { setCorrError(e.message); }
+  }
+
+  async function removeCorrection(id) {
+    await api.del(`/settings/foam-correction/${id}`);
+    loadCorrections();
+  }
+
+  const statusText = (size) => status[size] === 'error' ? (rowError[size] || '저장 실패') : status[size] === 'saving' ? '저장 중…' : status[size] === 'saved' ? '저장됨' : '';
+
+  return (
+    <div className="card">
+      <p className="hint-text">
+        사이즈별 실제 발포 바닥 치수(cm)입니다. 기본 배합(목표 총량)은 K/KK 공통이지만, 높이 보정은 K·KK의
+        바닥 면적이 서로 달라 치수·보정계수를 각각 따로 등록합니다. [블럭 배합 계산 &gt; 높이 보정하기]가 이 설정을
+        조회해 계산하며, 치수를 바꿔도 기존 레시피·발포기록·계산 이력은 바뀌지 않습니다.
+      </p>
+      <div className="desktop-only-table">
+        <table>
+          <thead><tr><th>사이즈</th><th>가로(cm)</th><th>세로(cm)</th><th>상태</th></tr></thead>
+          <tbody>
+            {sizes.map((s) => (
+              <tr key={s.size}>
+                <td>{s.size}</td>
+                <td><input type="number" step="any" style={{ width: 80 }} value={draft[s.size]?.width_cm ?? ''} onChange={(e) => setDraft((d) => ({ ...d, [s.size]: { ...d[s.size], width_cm: e.target.value } }))} /></td>
+                <td><input type="number" step="any" style={{ width: 80 }} value={draft[s.size]?.depth_cm ?? ''} onChange={(e) => setDraft((d) => ({ ...d, [s.size]: { ...d[s.size], depth_cm: e.target.value } }))} /></td>
+                <td style={{ fontSize: 12, color: status[s.size] === 'error' ? 'var(--danger)' : 'var(--text-muted)' }}>
+                  {statusText(s.size)}
+                  <button className="btn-ghost" style={{ marginLeft: 6, padding: '4px 8px', fontSize: 12 }} onClick={() => applySize(s.size)}>적용</button>
+                </td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      </div>
+      <div className="setting-cards">
+        {sizes.map((s) => (
+          <div className="setting-card" key={s.size}>
+            <div className="setting-card-title"><span>{s.size}</span></div>
+            <div className="setting-card-row"><span>가로(cm)</span><input type="number" step="any" style={{ width: 80 }} value={draft[s.size]?.width_cm ?? ''} onChange={(e) => setDraft((d) => ({ ...d, [s.size]: { ...d[s.size], width_cm: e.target.value } }))} /></div>
+            <div className="setting-card-row"><span>세로(cm)</span><input type="number" step="any" style={{ width: 80 }} value={draft[s.size]?.depth_cm ?? ''} onChange={(e) => setDraft((d) => ({ ...d, [s.size]: { ...d[s.size], depth_cm: e.target.value } }))} /></div>
+            {status[s.size] && <div className="hint-text" style={{ color: status[s.size] === 'error' ? 'var(--danger)' : undefined }}>{statusText(s.size)}</div>}
+            <div className="mat-card-actions"><button className="btn-ghost" onClick={() => applySize(s.size)}>적용</button></div>
+          </div>
+        ))}
+      </div>
+
+      <div className="section-title">제품·사이즈별 보정계수</div>
+      <p className="hint-text" style={{ marginTop: -4 }}>등록하지 않으면 계수 1(이론 추정값)이 적용됩니다. 측정일·메모는 선택 입력입니다.</p>
+      {corrError && <div className="error-text">{corrError}</div>}
+      <div className="desktop-only-table">
+        <table>
+          <thead><tr><th>제품구분</th><th>사이즈</th><th>보정계수</th><th>측정일</th><th>메모</th><th></th></tr></thead>
+          <tbody>
+            {corrections.map((c) => (
+              <tr key={c.id}>
+                <td>{c.product_type}</td><td>{c.size}</td><td>{c.factor}</td><td>{c.measured_at || '-'}</td><td>{c.note || '-'}</td>
+                <td><button className="btn-danger" onClick={() => removeCorrection(c.id)}>삭제</button></td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      </div>
+      <div className="setting-cards">
+        {corrections.map((c) => (
+          <div className="setting-card" key={c.id}>
+            <div className="setting-card-title"><span>{c.product_type} · {c.size}</span></div>
+            <div className="setting-card-row"><span>보정계수</span><span>{c.factor}</span></div>
+            <div className="setting-card-row"><span>측정일</span><span>{c.measured_at || '-'}</span></div>
+            <div className="setting-card-row"><span>메모</span><span>{c.note || '-'}</span></div>
+            <div className="mat-card-actions"><button className="btn-danger" onClick={() => removeCorrection(c.id)}>삭제</button></div>
+          </div>
+        ))}
+      </div>
+
+      <label style={{ marginTop: 16, display: 'block' }}>보정계수 추가/수정 (같은 제품구분·사이즈로 저장하면 덮어씁니다)</label>
+      <div className="grid grid-3">
+        <div className="field"><label>제품구분</label><input value={corrForm.product_type} onChange={(e) => setCorrForm((f) => ({ ...f, product_type: e.target.value }))} /></div>
+        <div className="field">
+          <label>사이즈</label>
+          <select value={corrForm.size} onChange={(e) => setCorrForm((f) => ({ ...f, size: e.target.value }))}>
+            {sizes.map((s) => <option key={s.size} value={s.size}>{s.size}</option>)}
+          </select>
+        </div>
+        <div className="field"><label>보정계수</label><input type="number" step="any" value={corrForm.factor} onChange={(e) => setCorrForm((f) => ({ ...f, factor: e.target.value }))} /></div>
+        <div className="field"><label>측정일</label><input type="date" value={corrForm.measured_at} onChange={(e) => setCorrForm((f) => ({ ...f, measured_at: e.target.value }))} /></div>
+        <div className="field" style={{ gridColumn: '1 / -1' }}><label>메모</label><input value={corrForm.note} onChange={(e) => setCorrForm((f) => ({ ...f, note: e.target.value }))} /></div>
+      </div>
+      <button className="btn-primary" onClick={addCorrection}>저장</button>
+    </div>
+  );
+}
+
+function QualitySpecsPanel() {
+  const [items, setItems] = useState([]); // 숫자형 품질검사 항목(밀도·경도 등) - 여기서 제품별 규격을 등록할 대상
+  const [specs, setSpecs] = useState([]);
+  const [form, setForm] = useState({ product_type: '', item_key: 'density', min_value: '', max_value: '' });
+  const [error, setError] = useState('');
+
+  function loadItems() { api.get('/settings/quality-items').then((rows) => setItems(rows.filter((r) => r.data_type === 'number'))).catch(() => {}); }
+  function loadSpecs() { api.get('/settings/quality-specs').then(setSpecs).catch(() => {}); }
+  useEffect(() => { loadItems(); loadSpecs(); }, []);
+
+  const itemLabel = (key) => items.find((i) => i.key === key)?.label || key;
+
+  async function addSpec() {
+    const product_type = form.product_type.trim();
+    if (!product_type) { setError('제품구분을 입력하세요.'); return; }
+    const err = validateNumber(form.min_value, { label: '최소값' }) || validateNumber(form.max_value, { label: '최대값' })
+      || (form.min_value === '' && form.max_value === '' ? '최소값·최대값 중 하나는 입력하세요.' : null)
+      || (form.min_value !== '' && form.max_value !== '' && Number(form.min_value) > Number(form.max_value) ? '최소값이 최대값보다 클 수 없습니다.' : null);
+    if (err) { setError(err); return; }
+    try {
+      await api.post('/settings/quality-specs', {
+        product_type, item_key: form.item_key,
+        min_value: form.min_value === '' ? null : Number(form.min_value), max_value: form.max_value === '' ? null : Number(form.max_value),
+      });
+      setForm({ product_type: '', item_key: 'density', min_value: '', max_value: '' });
+      setError('');
+      loadSpecs();
+    } catch (e) { setError(e.message); }
+  }
+
+  async function removeSpec(id) {
+    await api.del(`/settings/quality-specs/${id}`);
+    loadSpecs();
+  }
+
+  return (
+    <div className="card">
+      <p className="hint-text">
+        밀도·경도 등 숫자 검사항목의 '입력 허용범위'(품질검사 항목 설정)와는 별개로, 여기서 등록한 제품별 승인 규격이
+        범위 기반 합불 판정에 쓰입니다. 등록되지 않은 제품·항목은 범위로 자동 판정하지 못하지만, 필수 항목에 값만
+        입력되어 있으면 검사자가 그 값으로 직접 합격을 줄 수 있습니다(완료 처리).
+      </p>
+      {error && <div className="error-text">{error}</div>}
+      <div className="desktop-only-table">
+        <table>
+          <thead><tr><th>제품구분</th><th>항목</th><th>승인 규격</th><th></th></tr></thead>
+          <tbody>
+            {specs.map((s) => (
+              <tr key={s.id}>
+                <td>{s.product_type}</td><td>{itemLabel(s.item_key)}</td>
+                <td>{s.min_value ?? '-'} ~ {s.max_value ?? '-'}</td>
+                <td><button className="btn-danger" onClick={() => removeSpec(s.id)}>삭제</button></td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      </div>
+      <div className="setting-cards">
+        {specs.map((s) => (
+          <div className="setting-card" key={s.id}>
+            <div className="setting-card-title"><span>{s.product_type} · {itemLabel(s.item_key)}</span></div>
+            <div className="setting-card-row"><span>승인 규격</span><span>{s.min_value ?? '-'} ~ {s.max_value ?? '-'}</span></div>
+            <div className="mat-card-actions"><button className="btn-danger" onClick={() => removeSpec(s.id)}>삭제</button></div>
+          </div>
+        ))}
+      </div>
+
+      <label style={{ marginTop: 16, display: 'block' }}>승인 규격 추가/수정 (같은 제품구분·항목으로 저장하면 덮어씁니다)</label>
+      <div className="grid grid-3">
+        <div className="field"><label>제품구분</label><input value={form.product_type} onChange={(e) => setForm((f) => ({ ...f, product_type: e.target.value }))} /></div>
+        <div className="field">
+          <label>항목</label>
+          <select value={form.item_key} onChange={(e) => setForm((f) => ({ ...f, item_key: e.target.value }))}>
+            {items.map((i) => <option key={i.key} value={i.key}>{i.label}</option>)}
+          </select>
+        </div>
+        <div className="field"><label>최소값</label><input type="number" step="any" value={form.min_value} onChange={(e) => setForm((f) => ({ ...f, min_value: e.target.value }))} /></div>
+        <div className="field"><label>최대값</label><input type="number" step="any" value={form.max_value} onChange={(e) => setForm((f) => ({ ...f, max_value: e.target.value }))} /></div>
+      </div>
+      <button className="btn-primary" onClick={addSpec}>저장</button>
+    </div>
+  );
+}
+
+// [배합표] 레시피 ↔ 기본 위치(제품/계절) 매핑 - 이름 문자열로 추정하지 않고 여기서 명시적으로 등록한 것만
+// [블럭 배합 계산] 확정 후 '기본 위치 제안'에 쓰인다. 레시피 하나는 위치 하나에만 매핑된다(재등록 시 덮어씀).
+function RecipeBoardMappingPanel() {
+  const [recipes, setRecipes] = useState([]);
+  const [mappings, setMappings] = useState([]);
+  const [form, setForm] = useState({ recipe_id: '', product_key: BOARD_PRODUCTS[0], season: BOARD_SEASONS[0] });
+  const [error, setError] = useState('');
+
+  function loadRecipes() { api.get('/recipes').then(setRecipes).catch(() => {}); }
+  function loadMappings() { api.get('/settings/recipe-board-mapping').then(setMappings).catch(() => {}); }
+  useEffect(() => { loadRecipes(); loadMappings(); }, []);
+
+  async function addMapping() {
+    if (!form.recipe_id) { setError('레시피를 선택하세요.'); return; }
+    try {
+      await api.post('/settings/recipe-board-mapping', form);
+      setForm((f) => ({ ...f, recipe_id: '' }));
+      setError('');
+      loadMappings();
+    } catch (e) { setError(e.message); }
+  }
+
+  async function removeMapping(id) {
+    await api.del(`/settings/recipe-board-mapping/${id}`);
+    loadMappings();
+  }
+
+  return (
+    <div className="card">
+      <p className="hint-text">
+        여기서 등록한 레시피 → 제품·계절 매핑만 [블럭 배합 계산] 확정 후 "기본 위치 제안"에 쓰입니다. 등록되지 않은
+        레시피는 이름으로 추정하지 않고 위치를 직접 선택하도록 안내합니다.
+      </p>
+      {error && <div className="error-text">{error}</div>}
+      <div className="desktop-only-table">
+        <table>
+          <thead><tr><th>레시피</th><th>제품(행)</th><th>계절(열)</th><th></th></tr></thead>
+          <tbody>
+            {mappings.map((m) => (
+              <tr key={m.id}>
+                <td>{m.recipe_name}</td><td>{m.product_key}</td><td>{m.season}</td>
+                <td><button className="btn-danger" onClick={() => removeMapping(m.id)}>삭제</button></td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      </div>
+      <div className="setting-cards">
+        {mappings.map((m) => (
+          <div className="setting-card" key={m.id}>
+            <div className="setting-card-title"><span>{m.recipe_name}</span></div>
+            <div className="setting-card-row"><span>위치</span><span>{m.product_key} · {m.season}</span></div>
+            <div className="mat-card-actions"><button className="btn-danger" onClick={() => removeMapping(m.id)}>삭제</button></div>
+          </div>
+        ))}
+      </div>
+
+      <label style={{ marginTop: 16, display: 'block' }}>매핑 추가/수정 (같은 레시피로 다시 저장하면 위치를 덮어씁니다)</label>
+      <div className="grid grid-3">
+        <div className="field">
+          <label>레시피</label>
+          <select value={form.recipe_id} onChange={(e) => setForm((f) => ({ ...f, recipe_id: e.target.value }))}>
+            <option value="">선택하세요</option>
+            {recipes.map((r) => <option key={r.id} value={r.id}>{r.name}</option>)}
+          </select>
+        </div>
+        <div className="field">
+          <label>제품(행)</label>
+          <select value={form.product_key} onChange={(e) => setForm((f) => ({ ...f, product_key: e.target.value }))}>
+            {BOARD_PRODUCTS.map((p) => <option key={p} value={p}>{p}</option>)}
+          </select>
+        </div>
+        <div className="field">
+          <label>계절(열)</label>
+          <select value={form.season} onChange={(e) => setForm((f) => ({ ...f, season: e.target.value }))}>
+            {BOARD_SEASONS.map((s) => <option key={s} value={s}>{s}</option>)}
+          </select>
+        </div>
+      </div>
+      <button className="btn-primary" onClick={addMapping}>저장</button>
+    </div>
+  );
+}
+
+// [온습도 조회 장소] - 관리자 설정 전용. 여기서만 좌표/Plus Code를 그대로 보여준다(다른 화면·API는 좌표를
+// 절대 포함하지 않는다). 이전 값의 이력은 따로 두지 않고 저장할 때마다 덮어쓴다.
+function WeatherLocationPanel() {
+  const [form, setForm] = useState({ name: '', input_type: 'latlon', plus_code: '', latitude: '', longitude: '', timezone: 'Asia/Seoul' });
+  const [configured, setConfigured] = useState(false);
+  const [loading, setLoading] = useState(true);
+  const [saving, setSaving] = useState(false);
+  const [error, setError] = useState('');
+  const [saved, setSaved] = useState(false);
+
+  function load() {
+    setLoading(true);
+    api.get('/settings/weather-location').then((row) => {
+      setConfigured(!!row.configured);
+      if (row.configured || row.name || row.plus_code) {
+        setForm({
+          name: row.name || '', input_type: row.input_type || 'latlon',
+          plus_code: row.plus_code || '', latitude: row.latitude ?? '', longitude: row.longitude ?? '',
+          timezone: row.timezone || 'Asia/Seoul',
+        });
+      }
+    }).catch((e) => setError(e.message)).finally(() => setLoading(false));
+  }
+  useEffect(load, []);
+
+  async function save() {
+    setError('');
+    setSaved(false);
+    setSaving(true);
+    try {
+      await api.put('/settings/weather-location', form);
+      setSaved(true);
+      load();
+    } catch (e) {
+      setError(e.message);
+    } finally {
+      setSaving(false);
+    }
+  }
+
+  async function unset() {
+    setSaving(true);
+    try {
+      await api.del('/settings/weather-location');
+      setForm({ name: '', input_type: 'latlon', plus_code: '', latitude: '', longitude: '', timezone: 'Asia/Seoul' });
+      setSaved(false);
+      load();
+    } catch (e) {
+      setError(e.message);
+    } finally {
+      setSaving(false);
+    }
+  }
+
+  if (loading) return <div className="card"><p className="empty">불러오는 중…</p></div>;
+
+  return (
+    <div className="card">
+      <p className="hint-text">
+        여기서 등록한 장소(좌표)를 기준으로 생산기록 화면이 발포 시각의 외부 기온·습도 참고값을 자동으로 조회합니다.
+        미설정 상태면 자동 조회 없이 현장에서 직접 입력합니다. 이 설정 화면에서만 정확한 위치가 보이며, 다른 화면·API
+        응답·생산기록·로그에는 좌표가 남지 않습니다. <strong>입력한 좌표는 날씨 조회 시 날씨 제공자(Open-Meteo)에게 전달됩니다.</strong>
+      </p>
+      {!configured && <p className="hint-text" style={{ color: 'var(--danger)' }}>아직 장소가 설정되지 않았습니다. 설정 전까지 생산기록에서는 자동 조회 없이 직접 입력합니다.</p>}
+      {error && <div className="error-text">{error}</div>}
+      {saved && !error && <p className="hint-text" style={{ color: 'var(--ok)' }}>저장되었습니다.</p>}
+
+      <div className="field"><label>장소명(관리용 메모)</label><input value={form.name} onChange={(e) => setForm((f) => ({ ...f, name: e.target.value }))} placeholder="예: 공장" /></div>
+
+      <div className="toolbar" style={{ marginBottom: 8 }}>
+        <button className={`btn-ghost${form.input_type === 'latlon' ? ' active' : ''}`} onClick={() => setForm((f) => ({ ...f, input_type: 'latlon' }))}>위도·경도로 입력</button>
+        <button className={`btn-ghost${form.input_type === 'plus_code' ? ' active' : ''}`} onClick={() => setForm((f) => ({ ...f, input_type: 'plus_code' }))}>Plus Code로 입력</button>
+      </div>
+
+      {form.input_type === 'plus_code' ? (
+        <div className="field">
+          <label>Plus Code (전체 코드, 예: 8Q7XJQ8X+2V)</label>
+          <input value={form.plus_code} onChange={(e) => setForm((f) => ({ ...f, plus_code: e.target.value }))} placeholder="축약형(지역 접두부 없는 코드)은 지원하지 않습니다" />
+        </div>
+      ) : (
+        <div className="grid grid-2">
+          <div className="field"><label>위도</label><input type="number" step="any" value={form.latitude} onChange={(e) => setForm((f) => ({ ...f, latitude: e.target.value }))} /></div>
+          <div className="field"><label>경도</label><input type="number" step="any" value={form.longitude} onChange={(e) => setForm((f) => ({ ...f, longitude: e.target.value }))} /></div>
+        </div>
+      )}
+
+      <div className="field">
+        <label>시간대</label>
+        <input value={form.timezone} onChange={(e) => setForm((f) => ({ ...f, timezone: e.target.value }))} placeholder="Asia/Seoul" />
+        <p className="hint-text" style={{ marginTop: 2 }}>발포 시각을 이 시간대 기준으로 해석해 날씨를 조회합니다. 기본값 Asia/Seoul.</p>
+      </div>
+
+      <div style={{ display: 'flex', gap: 8 }}>
+        <button className="btn-primary" onClick={save} disabled={saving}>{saving ? '저장 중…' : '저장'}</button>
+        {configured && <button className="btn-ghost" onClick={unset} disabled={saving}>미설정으로 되돌리기</button>}
       </div>
     </div>
   );

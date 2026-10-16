@@ -1,7 +1,18 @@
 import { Hono } from 'hono';
 import { validateField, validateNumber } from '../../../shared/validation.js';
+import { PRODUCT_KEYS as BOARD_PRODUCT_KEYS, SEASONS as BOARD_SEASONS } from './blendBoard.js';
+import { decodePlusCode } from '../../lib/plusCode.js';
+import { requireSettingsAuth } from '../../lib/auth.js';
 
 const app = new Hono();
+// 설정 변경(등록·수정·삭제)은 비밀번호 인증을 요구한다(화면만 가리는 방식이 아니라 서버에서 매번 검증).
+// 조회(GET)는 생산기록·품질검사·불량대응·유사검색·배합계산 등 일반 작업 화면이 카탈로그(변수 정의,
+// 승인 규격, 발포 사이즈 등)를 읽는 데도 쓰이므로 여기서는 막지 않는다 - 그 값 자체는 배합값·비밀번호처럼
+// 민감하지 않다.
+app.use('*', async (c, next) => {
+  if (c.req.method === 'GET') return next();
+  return requireSettingsAuth()(c, next);
+});
 
 function validateMinMax(min_value, max_value) {
   return (
@@ -9,6 +20,16 @@ function validateMinMax(min_value, max_value) {
     validateNumber(max_value, { label: '최대값' }) ||
     (min_value !== null && max_value !== null && Number(min_value) > Number(max_value) ? '최소값이 최대값보다 클 수 없습니다.' : null)
   );
+}
+
+// [발포 사이즈·보정 설정] - 치수(가로/세로)·보정계수는 양수만 허용한다. 기본 배합(목표 총량)은 K/KK 공통이지만
+// 높이 보정은 K·KK 바닥 면적이 달라 치수·보정계수를 각각 따로 관리한다.
+const FOAM_SIZES = ['S', 'SS', 'Q', 'K', 'KK'];
+function validatePositive(value, label) {
+  const error = validateNumber(value, { required: true, label });
+  if (error) return error;
+  if (Number(value) <= 0) return `${label}은(는) 0보다 큰 값이어야 합니다.`;
+  return null;
 }
 
 app.get('/similarity', async (c) => {
@@ -73,13 +94,60 @@ app.post('/quality-items', async (c) => {
 
 app.put('/quality-items/:id', async (c) => {
   const id = c.req.param('id');
-  const { label, unit = null, data_type, is_active, min_value = null, max_value = null } = await c.req.json();
+  const body = await c.req.json();
+  const { label, unit = null, data_type, is_active, min_value = null, max_value = null } = body;
   const error = validateMinMax(min_value, max_value);
   if (error) return c.json({ error }, 400);
+  // is_required를 보내지 않은 요청(예: 이 필드를 모르는 이전 화면)은 기존 값을 그대로 둔다(0으로 되돌리지 않음).
+  const isRequired = body.is_required === undefined ? null : (body.is_required ? 1 : 0);
   await c.env.DB
-    .prepare('UPDATE quality_items SET label=?, unit=?, data_type=?, is_active=?, min_value=?, max_value=? WHERE id=?')
-    .bind(label, unit, data_type, is_active ? 1 : 0, min_value, max_value, id)
+    .prepare('UPDATE quality_items SET label=?, unit=?, data_type=?, is_active=?, min_value=?, max_value=?, is_required=COALESCE(?, is_required) WHERE id=?')
+    .bind(label, unit, data_type, is_active ? 1 : 0, min_value, max_value, isRequired, id)
     .run();
+  return c.json({ ok: true });
+});
+
+// 제품별 승인 품질규격(합격 범위) - quality_items.min/max(입력 허용범위)와 분리된 실제 판정 기준.
+// 등록되지 않은 제품·항목은 화면에서 자동 합격 판정을 내지 않는다.
+app.get('/quality-specs', async (c) => {
+  const productType = c.req.query('product_type');
+  const itemKey = c.req.query('item_key');
+  const conditions = [];
+  const params = [];
+  if (productType) { conditions.push('product_type = ?'); params.push(productType); }
+  if (itemKey) { conditions.push('item_key = ?'); params.push(itemKey); }
+  const where = conditions.length ? `WHERE ${conditions.join(' AND ')}` : '';
+  const { results } = await c.env.DB.prepare(`SELECT * FROM quality_product_specs ${where} ORDER BY product_type, item_key`).bind(...params).all();
+  return c.json(results);
+});
+
+app.post('/quality-specs', async (c) => {
+  const body = await c.req.json();
+  const product_type = String(body.product_type || '').trim();
+  const item_key = String(body.item_key || '').trim();
+  const { min_value = null, max_value = null } = body;
+  if (!product_type) return c.json({ error: '제품구분을 입력하세요.' }, 400);
+  if (!item_key) return c.json({ error: '검사 항목을 선택하세요.' }, 400);
+  const error = validateMinMax(min_value, max_value) || (min_value == null && max_value == null ? '최소값·최대값 중 하나는 입력하세요.' : null);
+  if (error) return c.json({ error }, 400);
+  const existing = await c.env.DB.prepare('SELECT id FROM quality_product_specs WHERE product_type = ? AND item_key = ?').bind(product_type, item_key).first();
+  if (existing) {
+    await c.env.DB
+      .prepare("UPDATE quality_product_specs SET min_value=?, max_value=?, updated_at=(strftime('%Y-%m-%dT%H:%M:%fZ','now')) WHERE id=?")
+      .bind(min_value, max_value, existing.id)
+      .run();
+    return c.json({ id: existing.id, ok: true });
+  }
+  const result = await c.env.DB
+    .prepare('INSERT INTO quality_product_specs (product_type, item_key, min_value, max_value) VALUES (?, ?, ?, ?)')
+    .bind(product_type, item_key, min_value, max_value)
+    .run();
+  return c.json({ id: result.meta.last_row_id }, 201);
+});
+
+app.delete('/quality-specs/:id', async (c) => {
+  const id = c.req.param('id');
+  await c.env.DB.prepare('DELETE FROM quality_product_specs WHERE id = ?').bind(id).run();
   return c.json({ ok: true });
 });
 
@@ -108,6 +176,138 @@ app.put('/defect-types/:id', async (c) => {
   const id = c.req.param('id');
   const { label, is_active } = await c.req.json();
   await c.env.DB.prepare('UPDATE defect_types SET label=?, is_active=? WHERE id=?').bind(label, is_active ? 1 : 0, id).run();
+  return c.json({ ok: true });
+});
+
+// 사이즈별 실제 발포 바닥 치수(cm) - [블럭 배합 계산 > 높이 보정하기]에서 조회한다(계산 코드에 치수 하드코딩 금지).
+app.get('/foam-sizes', async (c) => {
+  const { results } = await c.env.DB.prepare('SELECT * FROM foam_size_dimensions ORDER BY size').all();
+  return c.json(results);
+});
+
+app.put('/foam-sizes/:size', async (c) => {
+  const size = c.req.param('size');
+  if (!FOAM_SIZES.includes(size)) return c.json({ error: '알 수 없는 사이즈입니다.' }, 400);
+  const { width_cm, depth_cm } = await c.req.json();
+  const error = validatePositive(width_cm, '가로') || validatePositive(depth_cm, '세로');
+  if (error) return c.json({ error }, 400);
+  await c.env.DB.prepare('UPDATE foam_size_dimensions SET width_cm=?, depth_cm=? WHERE size=?').bind(Number(width_cm), Number(depth_cm), size).run();
+  return c.json({ ok: true });
+});
+
+// 제품·사이즈별 높이 보정계수(실측, 선택 등록) - 등록이 없으면 호출부에서 1(이론 추정값)을 적용한다.
+app.get('/foam-correction', async (c) => {
+  const productType = c.req.query('product_type');
+  const size = c.req.query('size');
+  const conditions = [];
+  const params = [];
+  if (productType) { conditions.push('product_type = ?'); params.push(productType); }
+  if (size) { conditions.push('size = ?'); params.push(size); }
+  const where = conditions.length ? `WHERE ${conditions.join(' AND ')}` : '';
+  const { results } = await c.env.DB.prepare(`SELECT * FROM foam_size_corrections ${where} ORDER BY product_type, size`).bind(...params).all();
+  return c.json(results);
+});
+
+app.post('/foam-correction', async (c) => {
+  const body = await c.req.json();
+  const product_type = String(body.product_type || '').trim();
+  const size = String(body.size || '').trim();
+  const { factor, measured_at = null, note = null } = body;
+  if (!product_type) return c.json({ error: '제품구분을 입력하세요.' }, 400);
+  if (!FOAM_SIZES.includes(size)) return c.json({ error: '알 수 없는 사이즈입니다.' }, 400);
+  const error = validatePositive(factor, '보정계수');
+  if (error) return c.json({ error }, 400);
+  const existing = await c.env.DB.prepare('SELECT id FROM foam_size_corrections WHERE product_type = ? AND size = ?').bind(product_type, size).first();
+  if (existing) {
+    await c.env.DB
+      .prepare("UPDATE foam_size_corrections SET factor=?, measured_at=?, note=?, updated_at=(strftime('%Y-%m-%dT%H:%M:%fZ','now')) WHERE id=?")
+      .bind(Number(factor), measured_at, note, existing.id)
+      .run();
+    return c.json({ id: existing.id, ok: true });
+  }
+  const result = await c.env.DB
+    .prepare('INSERT INTO foam_size_corrections (product_type, size, factor, measured_at, note) VALUES (?, ?, ?, ?, ?)')
+    .bind(product_type, size, Number(factor), measured_at, note)
+    .run();
+  return c.json({ id: result.meta.last_row_id }, 201);
+});
+
+app.delete('/foam-correction/:id', async (c) => {
+  const id = c.req.param('id');
+  await c.env.DB.prepare('DELETE FROM foam_size_corrections WHERE id = ?').bind(id).run();
+  return c.json({ ok: true });
+});
+
+// [고정 배합판] 레시피 -> 기본 위치(제품·계절) 매핑 - 이름 문자열로 추정하지 않고 여기 등록된 것만 기본값으로 제안한다.
+app.get('/recipe-board-mapping', async (c) => {
+  const { results } = await c.env.DB
+    .prepare('SELECT m.*, r.name AS recipe_name FROM recipe_board_mapping m JOIN recipes r ON r.id = m.recipe_id ORDER BY m.product_key, m.season')
+    .all();
+  return c.json(results);
+});
+
+app.post('/recipe-board-mapping', async (c) => {
+  const { recipe_id, product_key, season } = await c.req.json();
+  if (!recipe_id) return c.json({ error: '레시피를 선택하세요.' }, 400);
+  if (!BOARD_PRODUCT_KEYS.includes(product_key)) return c.json({ error: '제품(배합판 행)을 선택하세요.' }, 400);
+  if (!BOARD_SEASONS.includes(season)) return c.json({ error: '계절(여름/겨울)을 선택하세요.' }, 400);
+  const existing = await c.env.DB.prepare('SELECT id FROM recipe_board_mapping WHERE recipe_id = ?').bind(recipe_id).first();
+  if (existing) {
+    await c.env.DB.prepare('UPDATE recipe_board_mapping SET product_key=?, season=? WHERE id=?').bind(product_key, season, existing.id).run();
+    return c.json({ id: existing.id, ok: true });
+  }
+  const result = await c.env.DB.prepare('INSERT INTO recipe_board_mapping (recipe_id, product_key, season) VALUES (?, ?, ?)').bind(recipe_id, product_key, season).run();
+  return c.json({ id: result.meta.last_row_id }, 201);
+});
+
+app.delete('/recipe-board-mapping/:id', async (c) => {
+  const id = c.req.param('id');
+  await c.env.DB.prepare('DELETE FROM recipe_board_mapping WHERE id = ?').bind(id).run();
+  return c.json({ ok: true });
+});
+
+// [온습도 조회 장소] - 관리자 설정 화면에서만 좌표를 그대로 돌려준다(이 앱의 다른 어떤 API도 좌표를 포함하지
+// 않는다). 이전 값의 별도 이력은 두지 않고(덮어쓰기만), 미설정이면 configured:false만 알려준다.
+app.get('/weather-location', async (c) => {
+  const row = await c.env.DB.prepare('SELECT * FROM weather_location_settings WHERE id = 1').first();
+  if (!row) return c.json({ configured: false });
+  return c.json({
+    configured: row.latitude != null && row.longitude != null,
+    name: row.name, input_type: row.input_type, plus_code: row.plus_code,
+    latitude: row.latitude, longitude: row.longitude, timezone: row.timezone,
+  });
+});
+
+app.put('/weather-location', async (c) => {
+  const body = await c.req.json();
+  const name = String(body.name || '').trim() || null;
+  const timezone = String(body.timezone || '').trim() || 'Asia/Seoul';
+  const inputType = body.input_type === 'plus_code' ? 'plus_code' : 'latlon';
+  let latitude; let longitude; let plusCode = null;
+
+  if (inputType === 'plus_code') {
+    const decoded = decodePlusCode(body.plus_code);
+    if (decoded.error) return c.json({ error: decoded.error }, 400);
+    latitude = decoded.latitude; longitude = decoded.longitude; plusCode = String(body.plus_code).trim();
+  } else {
+    const latErr = validateNumber(body.latitude, { required: true, min: -90, max: 90, label: '위도' });
+    const lngErr = validateNumber(body.longitude, { required: true, min: -180, max: 180, label: '경도' });
+    if (latErr || lngErr) return c.json({ error: latErr || lngErr }, 400);
+    latitude = Number(body.latitude); longitude = Number(body.longitude);
+  }
+
+  await c.env.DB.prepare(
+    `INSERT INTO weather_location_settings (id, name, input_type, plus_code, latitude, longitude, timezone, updated_at)
+     VALUES (1, ?, ?, ?, ?, ?, ?, strftime('%Y-%m-%dT%H:%M:%fZ','now'))
+     ON CONFLICT(id) DO UPDATE SET name=excluded.name, input_type=excluded.input_type, plus_code=excluded.plus_code,
+       latitude=excluded.latitude, longitude=excluded.longitude, timezone=excluded.timezone, updated_at=excluded.updated_at`
+  ).bind(name, inputType, plusCode, latitude, longitude, timezone).run();
+  return c.json({ ok: true });
+});
+
+// 미설정 상태로 되돌린다(자동 조회를 끔) - 이전 값의 이력은 두지 않으므로 복구할 수 없다.
+app.delete('/weather-location', async (c) => {
+  await c.env.DB.prepare('DELETE FROM weather_location_settings WHERE id = 1').run();
   return c.json({ ok: true });
 });
 

@@ -1,10 +1,11 @@
 import { useEffect, useRef, useState } from 'react';
-import { useSearchParams } from 'react-router-dom';
+import { useNavigate, useSearchParams } from 'react-router-dom';
 import { api } from '../api/client.js';
 import ResponsiveTable from '../components/ResponsiveTable.jsx';
 import ConfirmDialog from '../components/ConfirmDialog.jsx';
 import { isDirty } from '../lib/dirty.js';
 import { todayLocal } from '../lib/date.js';
+import { markSearchInactive } from '../lib/searchContext.js';
 
 const emptyFilters = { product_type: '', from: '', to: '', defect_type_id: '', status: '', material: '', variable_key: '', value_scope: 'production', variable_value: '', q: '' };
 
@@ -16,7 +17,7 @@ const STATUS_OPTIONS = [
 const statusLabel = (v) => STATUS_OPTIONS.find((s) => s.value === v)?.label || v;
 
 const emptyForm = {
-  occurred_at: todayLocal(), product_type: '', production_id: '', defect_type_id: '',
+  occurred_at: todayLocal(), product_type: '', production_id: '', defect_type_id: '', after_production_id: '',
   description: '', condition_note: '', cause: '', action_taken: '', result_after: '', status: 'in_progress', author: '', note: '',
   variable_changes: [{ display: '', before_value: '', after_value: '' }],
 };
@@ -26,7 +27,9 @@ function suggestKey(label) {
   return label.trim().replace(/\s+/g, '_');
 }
 
-export default function Defects() {
+// 유사검색·불량 대응 통합 화면(SearchDefects.jsx)의 '불량 대응' 탭으로 쓰인다.
+export function DefectsView() {
+  const navigate = useNavigate();
   const [searchParams] = useSearchParams();
   const [types, setTypes] = useState([]);
   const [varDefs, setVarDefs] = useState([]);
@@ -42,6 +45,7 @@ export default function Defects() {
   const [confirmClose, setConfirmClose] = useState(false);
   const [confirmDelete, setConfirmDelete] = useState(null);
   const [resultsLoading, setResultsLoading] = useState(true);
+  const [typeAttempted, setTypeAttempted] = useState(false); // 불량유형 미선택으로 저장이 막혔음
   const initialRef = useRef(null);
 
   function resetFilters() { setFilters({ ...emptyFilters }); }
@@ -65,28 +69,71 @@ export default function Defects() {
     const prodId = searchParams.get('production_id');
     if (!prodId || searchParams.get('prefill') !== '1') return;
     (async () => {
+      // 이 기록에 이미 불량 대응이 있으면(다시 눌러도 중복 생성하지 않도록) 새 기록 대신 그 수정화면을 연다.
+      const existing = await api.get(`/defects?production_id=${prodId}`).catch(() => []);
+      if (existing.length > 0) {
+        await openEdit(existing[0]);
+        return;
+      }
       const production = await api.get(`/production/${prodId}`).catch(() => null);
       const quality = await api.get(`/quality/${prodId}`).catch(() => []);
-      const failed = quality.filter((q) => q.value_text === '불합격').map((q) => q.item_label);
+      const specs = production?.product_type
+        ? await api.get(`/settings/quality-specs?product_type=${encodeURIComponent(production.product_type)}`).catch(() => [])
+        : [];
+      const freshTypes = await api.get('/defects/types').catch(() => []);
+      // 수축·기포·찢어짐·이물질·외관 등 '이상 있음'으로 체크된 항목과, 승인 규격을 벗어난 수치 항목을
+      // 실제 검사결과에서 그대로 가져와 구체적으로 반영한다 - 여러 개면 모두 나열한다.
+      const defectLines = [];
+      for (const q of quality) {
+        if (q.data_type === 'issue_check') {
+          const raw = q.value_text || '';
+          const idx = raw.indexOf('::');
+          const state = idx === -1 ? raw : raw.slice(0, idx);
+          const detail = idx === -1 ? '' : raw.slice(idx + 2);
+          if (state === '이상 있음') defectLines.push(`${q.item_label}: 이상 있음${detail ? ` (${detail})` : ''}`);
+        } else if (q.data_type === 'number' && q.value_number != null) {
+          const spec = specs.find((s) => s.item_key === q.item_key);
+          const v = q.value_number;
+          if (spec && ((spec.min_value != null && v < spec.min_value) || (spec.max_value != null && v > spec.max_value))) {
+            defectLines.push(`${q.item_label} ${v}${q.unit || ''} (승인 규격 ${spec.min_value ?? '-'}~${spec.max_value ?? '-'} 벗어남)`);
+          }
+        }
+      }
+      const hasOverallFail = quality.some((q) => q.data_type === 'pass_fail' && q.value_text === '불합격');
+      const description = defectLines.length > 0 ? defectLines.join('\n') : (hasOverallFail ? '품질검사 불합격' : '');
+      // 불량유형 자동 매칭 - 구체화된 항목명으로 시작하는 불량유형이 있으면 선택해 둔다(여러 개면 첫 일치만).
+      const matchedType = freshTypes.find((t) => defectLines.some((line) => line.startsWith(t.label)));
       const form = {
         ...emptyForm,
         product_type: production?.product_type || '',
         production_id: prodId,
-        description: failed.length ? `품질검사 불합격: ${failed.join(', ')}` : '',
+        defect_type_id: matchedType ? String(matchedType.id) : '',
+        description,
       };
       initialRef.current = form;
       setEditing(form);
     })();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [searchParams]);
 
   const varLabelByKey = Object.fromEntries(varDefs.map((v) => [v.variable_key, v.label]));
   const labelToKey = Object.fromEntries(varKeys.map((k) => [varLabelByKey[k] || k, k]));
 
-  function openNew() { const form = { ...emptyForm }; initialRef.current = form; setEditing(form); }
+  // 상세 화면에서 [불량 대응 작성]으로 들어온 경우 저장/취소 후 그 상세 화면으로 돌아간다.
+  const returnTo = searchParams.get('return_to') === 'records' && searchParams.get('production_id')
+    ? `/records/${searchParams.get('production_id')}`
+    : null;
+
+  function openNew() { const form = { ...emptyForm }; initialRef.current = form; setEditing(form); setTypeAttempted(false); }
+
+  function closeEditing() {
+    if (returnTo) { navigate(returnTo); return; }
+    setEditing(null);
+  }
 
   function requestClose() {
     if (isDirty(initialRef.current, editing)) { setConfirmClose(true); return; }
-    setEditing(null);
+    closeEditing();
   }
 
   async function openEdit(row) {
@@ -97,6 +144,7 @@ export default function Defects() {
       product_type: d.product_type || '',
       production_id: d.production_id || '',
       defect_type_id: d.defect_type_id || '',
+      after_production_id: d.after_production_id || '',
       description: d.description || '',
       condition_note: d.condition_note || '',
       cause: d.cause || '',
@@ -111,6 +159,7 @@ export default function Defects() {
     };
     initialRef.current = form;
     setEditing(form);
+    setTypeAttempted(false);
   }
 
   async function openDetail(row) {
@@ -139,6 +188,11 @@ export default function Defects() {
 
   async function save() {
     if (!editing.occurred_at) { setError('발생일을 입력하세요.'); return; }
+    if (!editing.defect_type_id) {
+      setTypeAttempted(true);
+      setError('불량유형을 선택하세요.');
+      return;
+    }
     const payload = {
       ...editing,
       variable_changes: editing.variable_changes
@@ -149,8 +203,8 @@ export default function Defects() {
     try {
       if (editing.id) await api.put(`/defects/${editing.id}`, payload);
       else await api.post('/defects', payload);
-      setEditing(null);
-      search();
+      closeEditing();
+      if (!returnTo) search();
       api.get('/defects/variable-keys').then(setVarKeys).catch(() => {});
     } catch (e) { setError(e.message); } finally { setSaving(false); }
   }
@@ -179,10 +233,6 @@ export default function Defects() {
 
   return (
     <div>
-      <div className="page-header">
-        <h1>불량 대응 이력</h1>
-        <p>불량 발생과 대응 내용을 기록하고, 같은 불량이 재발했을 때 과거 사례를 검색하세요.</p>
-      </div>
       {error && <div className="error-text">{error}</div>}
 
       <div className="card">
@@ -246,18 +296,15 @@ export default function Defects() {
               <div className="field"><label>발생일</label><input type="date" value={editing.occurred_at} onChange={(e) => updateField('occurred_at', e.target.value)} /></div>
               <div className="field"><label>제품</label><input value={editing.product_type} onChange={(e) => updateField('product_type', e.target.value)} /></div>
               <div className="field">
-                <label>불량유형</label>
-                <select value={editing.defect_type_id} onChange={(e) => updateField('defect_type_id', e.target.value)}>
+                <label>불량유형 (필수)</label>
+                <select
+                  value={editing.defect_type_id} onChange={(e) => updateField('defect_type_id', e.target.value)}
+                  style={typeAttempted && !editing.defect_type_id ? { borderColor: 'var(--danger)' } : undefined}
+                >
                   <option value="">선택</option>
                   {types.map((t) => <option key={t.id} value={t.id}>{t.label}</option>)}
                 </select>
-              </div>
-              <div className="field">
-                <label>새 불량유형 추가</label>
-                <div style={{ display: 'flex', gap: 6 }}>
-                  <input value={newTypeLabel} onChange={(e) => setNewTypeLabel(e.target.value)} />
-                  <button className="btn-ghost" onClick={addType}>추가</button>
-                </div>
+                {typeAttempted && !editing.defect_type_id && <div className="error-text" style={{ marginTop: 2 }}>불량유형을 선택하세요.</div>}
               </div>
               <div className="field" style={{ gridColumn: '1 / -1' }}>
                 <label>생산기록 연결 (선택 시 당시 레시피/생산조건을 참조합니다)</label>
@@ -268,40 +315,9 @@ export default function Defects() {
               </div>
             </div>
 
-            {!editing.production_id && (
-              <div className="field">
-                <label>당시 주요 생산조건 (생산기록 미연결 시 직접 기록)</label>
-                <textarea rows={2} value={editing.condition_note} onChange={(e) => updateField('condition_note', e.target.value)} />
-              </div>
-            )}
-
+            {/* 최초 입력은 불량 확인·조치 내용·담당자 중심으로 둔다 - 원인 추정·추가 변수·비고는 아래 상세로 접는다. */}
             <div className="field"><label>불량 내용</label><textarea rows={2} value={editing.description} onChange={(e) => updateField('description', e.target.value)} /></div>
-            <div className="field"><label>원인 추정</label><textarea rows={2} value={editing.cause} onChange={(e) => updateField('cause', e.target.value)} /></div>
             <div className="field"><label>대응/조치 내용</label><textarea rows={2} value={editing.action_taken} onChange={(e) => updateField('action_taken', e.target.value)} /></div>
-
-            <label>변경한 변수 (변경 전 / 후) - 한글 이름으로 선택하세요</label>
-            <datalist id="defect-var-options">
-              {varKeys.map((k) => <option key={k} value={varLabelByKey[k] || k} />)}
-            </datalist>
-            {editing.variable_changes.map((c, idx) => {
-              const trimmed = c.display.trim();
-              const isNew = trimmed && !labelToKey[trimmed];
-              return (
-                <div key={idx}>
-                  <div className="material-row">
-                    <input list="defect-var-options" placeholder="변수 이름(한글)" aria-label={`변경 변수명 ${idx + 1}`} value={c.display} onChange={(e) => updateChange(idx, 'display', e.target.value)} />
-                    <input placeholder="변경 전" aria-label={`변경 전 값 ${idx + 1}`} value={c.before_value} onChange={(e) => updateChange(idx, 'before_value', e.target.value)} />
-                    <input placeholder="변경 후" aria-label={`변경 후 값 ${idx + 1}`} value={c.after_value} onChange={(e) => updateChange(idx, 'after_value', e.target.value)} />
-                    <button className="btn-danger" onClick={() => removeChangeRow(idx)}>x</button>
-                  </div>
-                  {isNew && <div className="hint-text" style={{ marginTop: -4 }}>목록에 없는 이름입니다 - 저장 시 새 변수로 자동 등록됩니다 (내부 키: {suggestKey(trimmed)}).</div>}
-                </div>
-              );
-            })}
-            <button className="btn-ghost" onClick={addChangeRow}>+ 변수 추가</button>
-            <p className="hint-text">변수 이름은 한글로 선택/입력하고, 영문 key는 내부 식별자로만 자동 연결됩니다.</p>
-
-            <div className="field" style={{ marginTop: 12 }}><label>조치 후 결과</label><textarea rows={2} value={editing.result_after} onChange={(e) => updateField('result_after', e.target.value)} /></div>
             <div className="grid grid-2">
               <div className="field">
                 <label>조치상태</label>
@@ -310,8 +326,58 @@ export default function Defects() {
                 </select>
               </div>
               <div className="field"><label>작성자</label><input value={editing.author} onChange={(e) => updateField('author', e.target.value)} /></div>
-              <div className="field"><label>비고</label><input value={editing.note} onChange={(e) => updateField('note', e.target.value)} /></div>
             </div>
+
+            <details className="field-details">
+              <summary>상세 입력 (원인 추정·변경 변수·조치 효과 등, 선택)</summary>
+              <div className="field">
+                <label>새 불량유형 추가</label>
+                <div style={{ display: 'flex', gap: 6 }}>
+                  <input value={newTypeLabel} onChange={(e) => setNewTypeLabel(e.target.value)} />
+                  <button className="btn-ghost" onClick={addType}>추가</button>
+                </div>
+              </div>
+              {!editing.production_id && (
+                <div className="field">
+                  <label>당시 주요 생산조건 (생산기록 미연결 시 직접 기록)</label>
+                  <textarea rows={2} value={editing.condition_note} onChange={(e) => updateField('condition_note', e.target.value)} />
+                </div>
+              )}
+              <div className="field"><label>원인 추정</label><textarea rows={2} value={editing.cause} onChange={(e) => updateField('cause', e.target.value)} /></div>
+
+              <label>변경한 변수 (변경 전 / 후) - 한글 이름으로 선택하세요</label>
+              <datalist id="defect-var-options">
+                {varKeys.map((k) => <option key={k} value={varLabelByKey[k] || k} />)}
+              </datalist>
+              {editing.variable_changes.map((c, idx) => {
+                const trimmed = c.display.trim();
+                const isNew = trimmed && !labelToKey[trimmed];
+                return (
+                  <div key={idx}>
+                    <div className="material-row">
+                      <input list="defect-var-options" placeholder="변수 이름(한글)" aria-label={`변경 변수명 ${idx + 1}`} value={c.display} onChange={(e) => updateChange(idx, 'display', e.target.value)} />
+                      <input placeholder="변경 전" aria-label={`변경 전 값 ${idx + 1}`} value={c.before_value} onChange={(e) => updateChange(idx, 'before_value', e.target.value)} />
+                      <input placeholder="변경 후" aria-label={`변경 후 값 ${idx + 1}`} value={c.after_value} onChange={(e) => updateChange(idx, 'after_value', e.target.value)} />
+                      <button className="btn-danger" onClick={() => removeChangeRow(idx)}>x</button>
+                    </div>
+                    {isNew && <div className="hint-text" style={{ marginTop: -4 }}>목록에 없는 이름입니다 - 저장 시 새 변수로 자동 등록됩니다 (내부 키: {suggestKey(trimmed)}).</div>}
+                  </div>
+                );
+              })}
+              <button className="btn-ghost" onClick={addChangeRow}>+ 변수 추가</button>
+              <p className="hint-text">변수 이름은 한글로 선택/입력하고, 영문 key는 내부 식별자로만 자동 연결됩니다.</p>
+
+              <div className="field" style={{ gridColumn: '1 / -1' }}>
+                <label>조치 후 시편 연결 (선택, 상세 화면에서 조치 전후 비교에 사용됩니다)</label>
+                <select value={editing.after_production_id} onChange={(e) => updateField('after_production_id', e.target.value)}>
+                  <option value="">연결 안 함</option>
+                  {records.map((r) => <option key={r.id} value={r.id}>{r.production_date} · {r.product_type || ''} · {r.recipe_name || ''} · 시편 {r.specimen_no || r.lot || ''}</option>)}
+                </select>
+              </div>
+              <p className="hint-text">조치 효과는 여기 텍스트보다, 연결한 조치 후 시편의 품질검사 결과와 담당자 확인으로 판단하세요(상세 화면에서 전후 비교 제공). 조건만 바꾼 것만으로 효과가 확인된 것으로 처리하지 않습니다.</p>
+              <div className="field" style={{ marginTop: 12 }}><label>조치 후 결과(참고용 메모)</label><textarea rows={2} value={editing.result_after} onChange={(e) => updateField('result_after', e.target.value)} /></div>
+              <div className="field"><label>비고</label><input value={editing.note} onChange={(e) => updateField('note', e.target.value)} /></div>
+            </details>
 
             <div className="modal-actions sticky">
               <button className="btn-ghost" onClick={requestClose} disabled={saving}>취소</button>
@@ -326,7 +392,7 @@ export default function Defects() {
         title="작성 중인 내용이 있습니다"
         message="변경한 내용이 저장되지 않았습니다. 계속 작성하시겠습니까?"
         onContinue={() => setConfirmClose(false)}
-        onDiscard={() => { setConfirmClose(false); setEditing(null); }}
+        onDiscard={() => { setConfirmClose(false); closeEditing(); }}
       />
       <ConfirmDialog
         open={!!confirmDelete}
@@ -349,7 +415,7 @@ export default function Defects() {
             <div className="card" style={{ marginBottom: 12 }}>
               {detail.production ? (
                 <>
-                  <div style={{ fontSize: 13 }}>{detail.production.production_date} · {detail.production.recipe_name || '-'} · {detail.production.size || '-'} · LOT {detail.production.lot || '-'}</div>
+                  <div style={{ fontSize: 13 }}>{detail.production.production_date} · {detail.production.recipe_name || '-'} · {detail.production.size || '-'} · 시편 {detail.production.specimen_no || (detail.production.lot ? `LOT ${detail.production.lot}` : '-')}</div>
                   {detail.production.recipe_materials?.length > 0 && (
                     <table style={{ marginTop: 8 }}>
                       <thead><tr><th>원료</th><th>투입량</th><th>역할</th></tr></thead>
@@ -389,6 +455,9 @@ export default function Defects() {
             <p style={{ fontSize: 13 }}>{detail.result_after || '-'}</p>
 
             <div className="modal-actions">
+              {detail.production_id && (
+                <button className="btn-ghost" onClick={() => { markSearchInactive(); navigate(`/records/${detail.production_id}`); }}>연결 시편 상세로 이동</button>
+              )}
               <button className="btn-ghost" onClick={() => setDetail(null)}>닫기</button>
             </div>
           </div>

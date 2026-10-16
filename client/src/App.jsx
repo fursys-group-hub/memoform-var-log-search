@@ -1,34 +1,48 @@
-import { NavLink, Route, Routes, useNavigate } from 'react-router-dom';
-import Dashboard from './pages/Dashboard.jsx';
+import { Navigate, NavLink, Route, Routes, useLocation, useNavigate } from 'react-router-dom';
 import Recipes from './pages/Recipes.jsx';
+import BlendCalculator from './pages/BlendCalculator.jsx';
+import BlendBoard from './pages/BlendBoard.jsx';
 import Production from './pages/Production.jsx';
 import Quality from './pages/Quality.jsx';
-import Search from './pages/Search.jsx';
-import Defects from './pages/Defects.jsx';
+import SearchDefects from './pages/SearchDefects.jsx';
 import Settings from './pages/Settings.jsx';
-import QuickEntry from './pages/QuickEntry.jsx';
 import RecordHub from './pages/RecordHub.jsx';
+import RecordDetail from './pages/RecordDetail.jsx';
+import CompareRecords from './pages/CompareRecords.jsx';
 import More from './pages/More.jsx';
 import ConfirmDialog from './components/ConfirmDialog.jsx';
 import { DirtyGuardProvider, useDirtyGuard } from './lib/dirtyGuard.jsx';
 
+// 전체 메뉴 순서(사이드바/모바일 하단탭/더보기 모두 이 순서를 기준으로 한다):
+// 배합표 → 블럭 배합 계산 → 생산기록 → 품질검사 → 유사검색·불량대응 → 발포기록 비교 → 레시피 → 설정
 const SIDEBAR_NAV = [
-  { to: '/', label: '대시보드', end: true },
-  { to: '/quick', label: '빠른 기록' },
-  { to: '/production', label: '생산기록(상세)' },
+  { to: '/', label: '배합표', end: true },
+  { to: '/blend-calc', label: '블럭 배합 계산' },
+  { to: '/production', label: '생산기록' },
   { to: '/quality', label: '품질검사' },
-  { to: '/search', label: '유사검색' },
-  { to: '/defects', label: '불량 대응' },
+  { to: '/search', label: '유사검색·불량대응' },
+  { to: '/compare', label: '발포기록 비교' },
   { to: '/recipes', label: '레시피' },
   { to: '/settings', label: '설정' },
 ];
 
+// 모바일 하단탭에는 전체가 들어가지 않아 위 순서의 앞 4개만 아이콘으로 두고 나머지는 '더보기'에 그 순서대로 둔다.
 const BOTTOM_NAV = [
-  { to: '/', label: '홈', end: true, icon: '🏠' },
-  { to: '/record', label: '기록', icon: '📝' },
-  { to: '/search', label: '검색', icon: '🔍' },
+  { to: '/', label: '배합표', end: true, icon: '🧪' },
+  { to: '/blend-calc', label: '계산', icon: '🧮' },
+  { to: '/production', label: '생산기록', icon: '📋' },
+  { to: '/quality', label: '품질검사', icon: '🔬' },
   { to: '/more', label: '더보기', icon: '⋯' },
 ];
+
+// 기존 /defects 주소(다른 화면의 "불량 대응 작성" 링크 등)로 들어와도 통합 화면(/search)의
+// 불량 대응 탭으로 보낸다. 쿼리스트링은 그대로 옮기고 tab=defects를 추가로 지정한다.
+function DefectsRedirect() {
+  const location = useLocation();
+  const params = new URLSearchParams(location.search);
+  params.set('tab', 'defects');
+  return <Navigate to={`/search?${params.toString()}`} replace />;
+}
 
 // 미저장 변경이 있는 화면에서 다른 메뉴로 빠져나가려 하면 가로채 확인한다.
 function GuardedNavLink({ to, end, className, children }) {
@@ -66,15 +80,17 @@ function Shell() {
       </aside>
       <main className="content">
         <Routes>
-          <Route path="/" element={<Dashboard />} />
+          <Route path="/" element={<BlendBoard />} />
           <Route path="/recipes" element={<Recipes />} />
+          <Route path="/blend-calc" element={<BlendCalculator />} />
           <Route path="/production" element={<Production />} />
           <Route path="/quality" element={<Quality />} />
-          <Route path="/search" element={<Search />} />
-          <Route path="/defects" element={<Defects />} />
+          <Route path="/search" element={<SearchDefects />} />
+          <Route path="/defects" element={<DefectsRedirect />} />
           <Route path="/settings" element={<Settings />} />
-          <Route path="/quick" element={<QuickEntry />} />
           <Route path="/record" element={<RecordHub />} />
+          <Route path="/records/:id" element={<RecordDetail />} />
+          <Route path="/compare" element={<CompareRecords />} />
           <Route path="/more" element={<More />} />
         </Routes>
       </main>

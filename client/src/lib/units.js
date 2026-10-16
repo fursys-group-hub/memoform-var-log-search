@@ -1,14 +1,19 @@
-import { validateNumber } from '../../../shared/validation.js';
+import { validateWeightAmount, WEIGHT_STEP } from '../../../shared/validation.js';
 
 // 환산 가능한 단위(질량/부피)는 기준 단위로 합산하고, 그 외 단위는 문자열별로 별도 합계.
 const MASS = { g: 0.001, kg: 1, t: 1000 };
 const VOLUME = { ml: 0.001, l: 1, L: 1 };
+const WEIGHT_DIGITS = 4; // 0.0001kg(0.1g) 단위 - 입력 step, 표시 소수자리와 동일하게 맞춘다.
+
+export { WEIGHT_STEP };
 
 function normalizeUnit(u) {
   return String(u || '').trim();
 }
 
-function groupOf(unit) {
+// 질량(g/kg/t)·부피(ml/l/L)만 서로 환산 가능하다고 판단한다. 그 외 단위(개 등)는 null을 반환해
+// '환산할 수 없음'을 호출부가 구분할 수 있게 한다.
+export function groupOf(unit) {
   const key = normalizeUnit(unit);
   if (key in MASS) return { group: 'mass', factor: MASS[key], base: 'kg' };
   const lower = key.toLowerCase();
@@ -16,7 +21,44 @@ function groupOf(unit) {
   return null;
 }
 
-// rows: [{ amount, unit }] -> [{ label: '1.01 kg' }, { label: '5 개' }, ...]
+function round(n, digits = WEIGHT_DIGITS) {
+  const f = 10 ** digits;
+  return Math.round(n * f) / f;
+}
+
+// 원료 중량은 kg로 고정한다. 기존 값이 질량 단위(g/kg/t)이거나 비어있으면 'kg'로, 질량으로 환산할 수
+// 없는 단위(부피/개수 등)는 임의로 바꾸지 않고 그대로 둔다(화면에서 별도 안내용으로 구분).
+export function fixedWeightUnit(existingUnit) {
+  const g = groupOf(existingUnit);
+  if (existingUnit && g && g.group !== 'mass') return existingUnit;
+  if (existingUnit && !g) return existingUnit; // 질량/부피 둘 다 아닌 단위(예: 개)도 그대로 둔다
+  return 'kg';
+}
+
+// 질량으로 환산할 수 없는 단위(부피/개수 등)인지 - true면 kg로 표시/계산하지 않고 별도 안내한다.
+export function isNonMassUnit(unit) {
+  if (!unit) return false;
+  const g = groupOf(unit);
+  return !g || g.group !== 'mass';
+}
+
+// 0 < n < 0.0001이면 '0.0001kg 미만'으로 안내하고, 그 외에는 kg 값을 소수 4자리까지 보여준다.
+export function formatKg(n) {
+  if (n === null || n === undefined || n === '') return '';
+  const num = Number(n);
+  if (!Number.isFinite(num)) return '';
+  if (num > 0 && num < WEIGHT_STEP) return `${WEIGHT_STEP}kg 미만`;
+  return `${round(num)} kg`;
+}
+
+// amount/unit 한 행을 보여줄 때 - kg(또는 단위 없음)이면 formatKg, 질량이 아닌 단위는 그대로 보여준다.
+export function formatAmount(amount, unit) {
+  if (amount === '' || amount === null || amount === undefined) return '';
+  if (isNonMassUnit(unit)) return `${amount} ${unit}`;
+  return formatKg(amount);
+}
+
+// rows: [{ amount, unit }] -> [{ label: '1.0100 kg' }, { label: '5 개' }, ...]
 export function sumByUnit(rows) {
   const totals = {}; // group key ('mass' | 'volume' | literal unit) -> { sum, base }
   for (const r of rows) {
@@ -33,13 +75,9 @@ export function sumByUnit(rows) {
       totals[key].sum += amount;
     }
   }
-  return Object.values(totals).map((t) => `${round(t.sum)} ${t.base}`);
-}
-
-function round(n) {
-  return Math.round(n * 1000) / 1000;
+  return Object.values(totals).map((t) => (t.base === 'kg' ? formatKg(t.sum) : `${round(t.sum)} ${t.base}`));
 }
 
 export function validateAmount(amount) {
-  return validateNumber(amount, { min: 0, label: '투입량' });
+  return validateWeightAmount(amount, { label: '투입량' });
 }
