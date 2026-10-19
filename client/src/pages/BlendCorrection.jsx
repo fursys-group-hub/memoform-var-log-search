@@ -2,7 +2,7 @@ import { Fragment, useEffect, useMemo, useState } from 'react';
 import { api } from '../api/client.js';
 import { computeBlendCorrection, computeMisdoseCorrection } from '../lib/blend.js';
 import { scaleComponents } from '../lib/bom.js';
-import { formatKgAuto, fixedWeightUnit, groupOf, validateAmount } from '../lib/units.js';
+import { formatKg, formatKgAuto, groupOf, validateAmount } from '../lib/units.js';
 import { MDI_ROLES } from '../lib/foam.js';
 import { loadLastWorker, saveLastWorker } from '../lib/lastWorker.js';
 import ResponsiveTable from '../components/ResponsiveTable.jsx';
@@ -25,6 +25,13 @@ function toKg(amount, unit) {
   const g = groupOf(unit);
   if (!g || g.group !== 'mass') return null;
   return Number(amount) * g.factor;
+}
+// '하위 구성 원본' 표시 전용 - 저장된 단위가 g/t 등이어도 그 단위 그대로 보여주지 않고 kg로 환산해서 보여준다
+// (과거 g/kg 혼용 데이터가 남아 있을 수 있어, 단위 글자만 'kg'로 바꾸지 않고 값도 함께 환산한다).
+function formatOriginalKg(amount, unit) {
+  if (amount == null) return '';
+  const kg = toKg(amount, unit);
+  return kg != null ? formatKg(kg) : `${amount} ${unit}`;
 }
 // 하위 항목이 상위 원료를 거쳐 왔으면 '원료명 (상위 하위)'로, 아니면 그냥 원료명으로 보여준다.
 function pathLabel(row) {
@@ -140,9 +147,12 @@ export default function BlendCorrection() {
   }
 
   const keyOf = (m) => (m.material_id != null ? `id:${m.material_id}` : `name:${m.name}`);
+  // unit은 비어있을 때만 'kg'로 간주하고, 그 외(g/kg/t 등)는 원래 단위를 그대로 둔다 - toKg()가 단위별
+  // 환산 비율로 kg를 계산하므로, 여기서 단위 글자만 'kg'로 바꾸면(값은 그대로 두고) 과거 g 단위 데이터가
+  // 1000배 틀리게 계산된다(fixedWeightUnit은 '이미 kg로 환산된 값의 단위 표시'용이라 이 용도에는 맞지 않음).
   const baseMaterials = useMemo(
     () => (recipeDetail?.materials || []).map((m) => ({
-      material_id: m.material_id, name: m.material_name, amount: m.amount, unit: fixedWeightUnit(m.unit), role: m.role,
+      material_id: m.material_id, name: m.material_name, amount: m.amount, unit: m.unit || 'kg', role: m.role,
     })),
     [recipeDetail]
   );
@@ -569,7 +579,7 @@ export default function BlendCorrection() {
                                         if (scaleError) return <div className="error-text" style={{ fontSize: 12 }}>{scaleError}</div>;
                                         return scaled.map((c) => (
                                           <div className="detail-kv-row" key={c.component_material_id}>
-                                            <span className="k">{c.component_name} <span style={{ color: 'var(--text-muted)' }}>(원본 {c.amount}{c.unit})</span></span>
+                                            <span className="k">{c.component_name} <span style={{ color: 'var(--text-muted)' }}>(원본 {formatOriginalKg(c.amount, c.unit)})</span></span>
                                             <span>{c.scaledUnit === 'kg' ? formatKgAuto(c.scaledAmount) : `${c.scaledAmount} ${c.scaledUnit}`}</span>
                                           </div>
                                         ));
@@ -661,7 +671,7 @@ export default function BlendCorrection() {
                         <span>{pathLabel(r)}{MDI_ROLES.includes(r.role) && <span className="badge" style={{ marginLeft: 6 }} title="단순 비례 계산값입니다. 실제 사용 전 배합(액비) 기준으로 별도 검증하세요.">MDI 참고</span>}</span>
                       ) },
                     { key: 'baselineKg', label: '기준 투입량', render: (r) => (
-                        <span>{formatKgAuto(r.baselineKg)}{r.originalAmount != null && <div className="hint-text" style={{ margin: 0 }}>원본 {r.originalAmount}{r.originalUnit}</div>}</span>
+                        <span>{formatKgAuto(r.baselineKg)}{r.originalAmount != null && <div className="hint-text" style={{ margin: 0 }}>원본 {formatOriginalKg(r.originalAmount, r.originalUnit)}</div>}</span>
                       ) },
                     { key: 'actualKg', label: '실제 투입량', render: (r) => {
                         const assumed = assumeRestBaseline && (misdoseActuals[r.key] === undefined || misdoseActuals[r.key] === '');
@@ -673,10 +683,12 @@ export default function BlendCorrection() {
                               placeholder={assumed ? String(r.baselineKg) : '미입력'}
                               onChange={(e) => setMisdoseActual(r.key, e.target.value)}
                             />
+                            <span style={{ fontSize: 12, color: 'var(--text-muted)' }}>kg</span>
                             <input
                               type="number" step="any" style={{ width: 70 }} placeholder="+추가량"
                               onChange={(e) => setMisdoseActualFromDelta(r.key, r.baselineKg, e.target.value)}
                             />
+                            <span style={{ fontSize: 12, color: 'var(--text-muted)' }}>kg</span>
                           </span>
                         );
                       } },

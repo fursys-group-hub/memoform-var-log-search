@@ -51,21 +51,25 @@ export function formatKg(n) {
   return `${round(num)} kg`;
 }
 
-// [세부배합비 보정 계산] 전용 표시 - 1kg 미만이면 g(소수 1자리)로, 그 이상이면 kg(소수 4자리)로 자동 전환해
-// 보여준다(계산은 항상 kg 그대로 두고 표시만 바꾼다). null/빈값은 '-'로 표시한다.
+// [세부배합비 보정 계산] 전용 표시 - g로 자동 전환하지 않고 항상 kg로 보여준다(과거 g/kg 혼용으로 계산
+// 오류가 났던 전례가 있어 원료 중량은 kg로 통일). 계산은 항상 kg 그대로 두고 표시만 반올림한다.
+// null/빈값은 '-'로 표시한다(formatKg와 달리 빈 문자열이 아니라 '-'를 쓰는 점만 다르다).
 export function formatKgAuto(kg) {
   if (kg === null || kg === undefined || kg === '') return '-';
   const num = Number(kg);
   if (!Number.isFinite(num)) return '-';
-  if (Math.abs(num) < 1) return `${Math.round(num * 1000 * 10) / 10} g`;
+  if (num > 0 && num < WEIGHT_STEP) return `${WEIGHT_STEP}kg 미만`;
   return `${round(num)} kg`;
 }
 
-// amount/unit 한 행을 보여줄 때 - kg(또는 단위 없음)이면 formatKg, 질량이 아닌 단위는 그대로 보여준다.
+// amount/unit 한 행을 보여줄 때 - 질량 단위(g/kg/t)는 kg로 환산해서 formatKg로, 질량이 아닌 단위는 그대로 보여준다.
+// (기존에는 unit이 'g'/'t'여도 amount를 그대로 formatKg에 넘겨 1000배 틀리게 보일 수 있었다 - 과거 데이터에
+// 아직 g 단위로 남아있는 행이 있을 수 있어 여기서 반드시 kg로 환산한다.)
 export function formatAmount(amount, unit) {
   if (amount === '' || amount === null || amount === undefined) return '';
   if (isNonMassUnit(unit)) return `${amount} ${unit}`;
-  return formatKg(amount);
+  const conv = groupOf(unit);
+  return formatKg(conv ? Number(amount) * conv.factor : amount);
 }
 
 // rows: [{ amount, unit }] -> [{ label: '1.0100 kg' }, { label: '5 개' }, ...]
