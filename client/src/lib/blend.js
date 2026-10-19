@@ -221,3 +221,70 @@ export function computeBlendCorrection(materials, { targetTotalKg, actualsByKey,
   return { k, warning, baselineTotalKg, targetTotalKg: baselineTotalKg * k, rows: resultRows };
 }
 
+// [세부배합비 보정 계산 > 오투입 보정] 전용 - 이미 투입을 끝낸(또는 일부 투입한) 상태의 보정.
+// computeBlendCorrection과 달리, 실제 투입량이 입력되지 않은 원료를 '0으로 간주'하지 않고 아예 계산을
+// 거부한다(미입력과 0 투입을 구분). 호출부가 '나머지는 기준량대로 투입 완료'를 선택하면 그만큼을
+// actualsByKey에 기준량 그대로 채워서 넘기면 된다 - 이 함수는 '모든 실제량이 확인됨'만 가정한다.
+//
+// nodes: [{ key, name, baselineKg, role, ... }] - 이미 필요한 범위(전체/하위 배합군만)로 걸러서 넘긴다.
+//   같은 키가 중복되면 안 된다(동일 원료가 여러 경로에 있으면 호출부가 경로별로 다른 key를 부여해야 함).
+// actualsByKey: { [key]: 실제 투입량(kg, 문자열/숫자) } - nodes의 모든 키가 들어있어야 한다.
+//
+// 보정 원리(요청 4번 계산식): k = max(1, 각 실제/기준 비율의 최댓값). 기준량이 0인데 실제로 투입한
+// 원료가 있으면 비례식으로 복구할 수 없으므로 에러로 안내한다(비율 계산에서 임의로 빼지 않음).
+export function computeMisdoseCorrection(nodes, actualsByKey) {
+  const list = nodes || [];
+  if (list.length === 0) return { error: '보정할 원료가 없습니다. 레시피를 선택하고 보정 범위를 지정하세요.' };
+
+  const seenKeys = new Set();
+  for (const n of list) {
+    if (seenKeys.has(n.key)) return { error: `원료 키가 중복되었습니다(${n.name}). 내부 오류입니다.` };
+    seenKeys.add(n.key);
+  }
+
+  const actuals = actualsByKey || {};
+  const missing = list.filter((n) => actuals[n.key] === undefined || actuals[n.key] === null || actuals[n.key] === '');
+  if (missing.length > 0) {
+    return { error: `다음 원료의 실제 투입량을 확인하세요(미입력): ${missing.map((n) => n.name).join(', ')}`, missingKeys: missing.map((n) => n.key) };
+  }
+
+  const parsed = [];
+  for (const n of list) {
+    const a = Number(actuals[n.key]);
+    if (!Number.isFinite(a) || a < 0) return { error: `${n.name}의 실제 투입량을 올바르게 입력하세요(0 이상).` };
+    if (Math.abs(a - round(a)) > 1e-9) return { error: `${n.name}의 실제 투입량은 0.0001kg 단위로 입력하세요.` };
+    if (!(n.baselineKg > 0) && a > 0) {
+      return { error: `${n.name}은 이번 작업의 기준 투입량이 0이어서 비례식으로 보정할 수 없습니다. 레시피/하위 구성을 확인하세요.` };
+    }
+    parsed.push({ ...n, actualKg: a });
+  }
+
+  let k = 1;
+  let limitingKey = null;
+  for (const n of parsed) {
+    if (n.baselineKg > 0) {
+      const ratio = n.actualKg / n.baselineKg;
+      if (ratio > k) { k = ratio; limitingKey = n.key; }
+    }
+  }
+
+  const rows = parsed.map((n) => {
+    const targetKg = n.baselineKg * k;
+    const additionalKg = targetKg - n.actualKg;
+    return { ...n, targetKg, additionalKg, excessKg: n.actualKg - n.baselineKg };
+  });
+
+  const negative = rows.filter((r) => r.additionalKg < -1e-9);
+  if (negative.length > 0) {
+    return { error: `추가 투입량이 음수로 계산된 원료가 있습니다(${negative.map((r) => r.name).join(', ')}). 입력값을 다시 확인하세요.` };
+  }
+
+  const baselineTotalKg = rows.reduce((s, r) => s + r.baselineKg, 0);
+  const actualTotalKg = rows.reduce((s, r) => s + r.actualKg, 0);
+  const correctedTotalKg = rows.reduce((s, r) => s + r.targetKg, 0);
+  const additionalTotalKg = rows.reduce((s, r) => s + r.additionalKg, 0);
+  const limitingRow = rows.find((r) => r.key === limitingKey) || null;
+
+  return { k, limitingName: limitingRow?.name || null, baselineTotalKg, actualTotalKg, correctedTotalKg, additionalTotalKg, rows };
+}
+

@@ -1,37 +1,60 @@
 import { Fragment, useEffect, useMemo, useState } from 'react';
 import { api } from '../api/client.js';
-import { computeBlendCorrection } from '../lib/blend.js';
+import { computeBlendCorrection, computeMisdoseCorrection } from '../lib/blend.js';
 import { scaleComponents } from '../lib/bom.js';
-import { formatKgAuto, fixedWeightUnit } from '../lib/units.js';
+import { formatKgAuto, fixedWeightUnit, groupOf } from '../lib/units.js';
 import { MDI_ROLES } from '../lib/foam.js';
 import { loadLastWorker, saveLastWorker } from '../lib/lastWorker.js';
+import ResponsiveTable from '../components/ResponsiveTable.jsx';
+import ConfirmDialog from '../components/ConfirmDialog.jsx';
 
-// 오투입 조건 요약(초과 투입량/보정 비율)에만 쓰는 표시용 헬퍼 - 부호를 붙여 '+400 g'처럼 보여준다.
+const MAX_BOM_DEPTH = 8; // 순환 구성은 저장 시점에 이미 막혀 있어 정상적으로는 도달하지 않는 안전장치일 뿐이다.
+
 function formatSignedKgAuto(kg) {
+  if (kg === null || kg === undefined || !Number.isFinite(Number(kg))) return '-';
   const s = formatKgAuto(Math.abs(kg));
   if (s === '-') return s;
-  return kg < 0 ? `-${s}` : `+${s}`;
+  return Number(kg) < 0 ? `-${s}` : `+${s}`;
 }
 function formatSignedPercent(pct) {
   if (!Number.isFinite(pct)) return '-';
   const v = Math.round(pct * 10000) / 10000;
   return `${v > 0 ? '+' : ''}${v}%`;
 }
+function toKg(amount, unit) {
+  const g = groupOf(unit);
+  if (!g || g.group !== 'mass') return null;
+  return Number(amount) * g.factor;
+}
+// 하위 항목이 상위 원료를 거쳐 왔으면 '원료명 (상위 하위)'로, 아니면 그냥 원료명으로 보여준다.
+function pathLabel(row) {
+  if (!row.path || row.path.length <= 1) return row.name;
+  return `${row.name} (${row.path[0]} 하위)`;
+}
 
-// [세부배합비 보정 계산] - 저장된 레시피를 불러와 목표 총투입량에 맞게 환산하거나, 오투입된 원료의
-// 실제 투입량을 입력해 나머지 원료의 추가 투입량을 계산한다. 레시피/원료 테이블은 전혀 수정하지 않고
-// 읽기만 하며, 계산 결과만 선택적으로 생산기록에 연결해 저장한다(blend_corrections 테이블).
+// [세부배합비 보정 계산] - 저장된 레시피를 두 단계로 다룬다.
+// 1) 투입 전 배합량 계산: 목표 총투입량에 맞춰 상위 원료 투입량만 환산(기존 기능 그대로).
+// 2) 오투입 보정: 위 1)의 '이번 작업 기준 투입량'을 기준으로, 상위 원료를 통째로 또는 하위 구성까지
+//    펼쳐 개별로 실제 투입량을 입력받아 나머지(또는 전체)의 추가 투입량을 다시 계산한다.
+// 레시피/원료 테이블은 전혀 수정하지 않고 읽기만 하며, 계산 결과만 선택적으로 생산기록에 연결해 저장한다.
 export default function BlendCorrection() {
   const [recipes, setRecipes] = useState([]);
   const [selectedRecipeId, setSelectedRecipeId] = useState('');
   const [recipeDetail, setRecipeDetail] = useState(null);
   const [loadingRecipe, setLoadingRecipe] = useState(false);
   const [loadError, setLoadError] = useState('');
-  const [bomByMaterialId, setBomByMaterialId] = useState({});
+  const [bomByMaterialId, setBomByMaterialId] = useState({}); // 모든 깊이의 원료 id -> 유효 하위 구성(레시피 수정값 우선)
 
-  const [targetTotal, setTargetTotal] = useState('');
-  const [actuals, setActuals] = useState({});
-  const [activeActualKeys, setActiveActualKeys] = useState(new Set());
+  const [targetTotal, setTargetTotal] = useState(''); // '이번 작업 기준 투입량'으로 환산할 목표 총투입량(선택, 두 단계 공용)
+  const [mode, setMode] = useState('pre'); // 'pre' 투입 전 배합량 계산 | 'misdose' 오투입 보정
+
+  // 오투입 보정 전용
+  const [splitSet, setSplitSet] = useState(new Set()); // 하위 개별 투입으로 펼칠 상위 원료 id
+  const [bomSourceOverride, setBomSourceOverride] = useState({}); // material_id -> 'bomTotal'(하위 구성 원본 합계 사용)
+  const [scope, setScope] = useState('all'); // 'all' 전체 레시피 | 'subOnly' 하위 혼합 배합군만
+  const [misdoseActuals, setMisdoseActuals] = useState({}); // key -> 실제 투입량(문자열, 명시적으로 입력한 것만)
+  const [assumeRestBaseline, setAssumeRestBaseline] = useState(false);
+  const [pendingSwitch, setPendingSwitch] = useState(null); // { materialId, name, toSplit, affectedKeys }
   const [copyNote, setCopyNote] = useState('');
 
   const [productions, setProductions] = useState([]);
@@ -49,117 +72,242 @@ export default function BlendCorrection() {
 
   useEffect(() => {
     setTargetTotal('');
-    setActuals({});
-    setActiveActualKeys(new Set());
+    setMode('pre');
+    setSplitSet(new Set());
+    setBomSourceOverride({});
+    setScope('all');
+    setMisdoseActuals({});
+    setAssumeRestBaseline(false);
+    setPendingSwitch(null);
+    setCopyNote('');
     setSaved(false);
     setSaveError('');
     setSelectedProductionId('');
-    setCopyNote('');
-    if (!selectedRecipeId) { setRecipeDetail(null); return; }
+    if (!selectedRecipeId) { setRecipeDetail(null); setBomByMaterialId({}); return; }
     setLoadingRecipe(true);
     setLoadError('');
     api.get(`/recipes/${selectedRecipeId}`).then(async (detail) => {
       setRecipeDetail(detail);
-      // 레시피에 원료별 수정값(sub_overrides)이 없으면 원료 기본 하위 구성(material_components)을 불러온다.
-      const overrideIds = new Set((detail.sub_overrides || []).map((o) => o.material_id));
-      const need = [...new Set((detail.materials || []).map((m) => m.material_id))]
-        .filter((id) => id != null && !overrideIds.has(id));
-      const entries = await Promise.all(
-        need.map((id) => api.get(`/materials/${id}`).then((d) => [id, d.components || []]).catch(() => [id, []]))
-      );
-      if (entries.length) setBomByMaterialId((b) => ({ ...b, ...Object.fromEntries(entries) }));
+      // 레시피 수정값(sub_overrides, 상위 원료 한정)을 우선 쓰고, 없는 원료는 깊이 상관없이 기본 하위 구성을
+      // /materials/:id로 내려가며 모두 가져온다(중첩 구성 재귀 전개를 위해 BFS로 전체 트리를 미리 캐시).
+      const overrideMap = Object.fromEntries((detail.sub_overrides || []).map((o) => [o.material_id, o.components]));
+      const cache = {};
+      const seen = new Set();
+      const queue = [...new Set((detail.materials || []).map((m) => m.material_id))].filter((id) => id != null);
+      while (queue.length) {
+        const id = queue.shift();
+        if (seen.has(id)) continue;
+        seen.add(id);
+        let comps;
+        if (id in overrideMap) comps = overrideMap[id];
+        else comps = await api.get(`/materials/${id}`).then((d) => d.components || []).catch(() => []);
+        cache[id] = comps;
+        for (const c of comps) {
+          const cid = c.component_material_id;
+          if (cid != null && !seen.has(cid)) queue.push(cid);
+        }
+      }
+      setBomByMaterialId(cache);
     }).catch((e) => setLoadError(e.message)).finally(() => setLoadingRecipe(false));
   }, [selectedRecipeId]);
 
-  const subOverrideMap = useMemo(
-    () => Object.fromEntries((recipeDetail?.sub_overrides || []).map((o) => [o.material_id, o.components])),
-    [recipeDetail]
-  );
+  useEffect(() => { if (splitSet.size === 0 && scope === 'subOnly') setScope('all'); }, [splitSet, scope]);
+
   function effectiveBom(materialId) {
     if (materialId == null) return [];
-    if (materialId in subOverrideMap) return subOverrideMap[materialId];
     return bomByMaterialId[materialId] || [];
+  }
+  function bomOriginalTotalKg(materialId) {
+    const bom = effectiveBom(materialId);
+    if (bom.length === 0) return null;
+    let sum = 0;
+    for (const c of bom) {
+      const kg = toKg(c.amount, c.unit);
+      if (kg == null) return null;
+      sum += kg;
+    }
+    return sum;
   }
 
   const keyOf = (m) => (m.material_id != null ? `id:${m.material_id}` : `name:${m.name}`);
-  const materials = useMemo(
+  const baseMaterials = useMemo(
     () => (recipeDetail?.materials || []).map((m) => ({
       material_id: m.material_id, name: m.material_name, amount: m.amount, unit: fixedWeightUnit(m.unit), role: m.role,
     })),
     [recipeDetail]
   );
 
-  const actualsByKey = useMemo(() => {
-    const out = {};
-    for (const key of activeActualKeys) if (actuals[key] !== undefined) out[key] = actuals[key];
-    return out;
-  }, [actuals, activeActualKeys]);
-
-  const calc = useMemo(() => {
+  // 1단계: 투입 전 배합량 계산(기존 기능) - 목표 총투입량으로 상위 원료 투입량을 환산한다.
+  const preCalc = useMemo(() => {
     if (!recipeDetail) return null;
-    return computeBlendCorrection(materials, { targetTotalKg: targetTotal, actualsByKey, keyOf });
-  }, [materials, targetTotal, actualsByKey, recipeDetail]);
+    return computeBlendCorrection(baseMaterials, { targetTotalKg: targetTotal, actualsByKey: {}, keyOf });
+  }, [baseMaterials, targetTotal, recipeDetail]);
+  const kPre = preCalc && !preCalc.error ? preCalc.k : 1;
 
-  function toggleActual(key) {
-    setActiveActualKeys((s) => {
-      const next = new Set(s);
-      if (next.has(key)) next.delete(key); else next.add(key);
-      return next;
-    });
-    setActuals((a) => { const n = { ...a }; delete n[key]; return n; });
+  // 상위 원료별 '이번 작업 기준 투입량'(kg) - 목표 총투입량 환산을 적용하고, 선택했다면 하위 구성 원본 합계를 쓴다.
+  const topAmounts = useMemo(() => {
+    const out = {};
+    for (const m of baseMaterials) {
+      const key = keyOf(m);
+      const recipeKg = toKg(m.amount, m.unit);
+      if (recipeKg == null) { out[key] = null; continue; }
+      if (m.material_id != null && bomSourceOverride[m.material_id] === 'bomTotal') {
+        const bt = bomOriginalTotalKg(m.material_id);
+        out[key] = (bt != null ? bt : recipeKg) * kPre;
+      } else {
+        out[key] = recipeKg * kPre;
+      }
+    }
+    return out;
+  }, [baseMaterials, kPre, bomSourceOverride, bomByMaterialId]);
+
+  // 상위 원료 하나를 '통째로'(leaf 1개) 또는 '하위 개별 투입'(재귀 전개)로 보정 대상 leaf 목록으로 바꾼다.
+  function expandLeaf(materialId, name, amountKg, role, topId, topName, path, depth, originalAmount, originalUnit) {
+    const base = { materialId, name, baselineKg: amountKg, role, topId, topName, path, originalAmount: originalAmount ?? null, originalUnit: originalUnit ?? null };
+    if (depth > MAX_BOM_DEPTH || amountKg == null) return [{ ...base, key: path.join(' > ') }];
+    const bom = effectiveBom(materialId);
+    if (bom.length === 0) return [{ ...base, key: path.join(' > ') }];
+    const { rows, error } = scaleComponents(bom, amountKg, 'kg');
+    if (error) return [{ ...base, key: path.join(' > '), unconvertible: true }];
+    const out = [];
+    for (const c of rows) {
+      const nextPath = [...path, c.component_name];
+      if (c.scaledUnit !== 'kg') {
+        out.push({
+          materialId: c.component_material_id, name: c.component_name, baselineKg: null, role, topId, topName,
+          path: nextPath, key: nextPath.join(' > '), unconvertible: true, originalAmount: c.amount, originalUnit: c.unit,
+        });
+        continue;
+      }
+      out.push(...expandLeaf(c.component_material_id, c.component_name, c.scaledAmount, role, topId, topName, nextPath, depth + 1, c.amount, c.unit));
+    }
+    return out;
+  }
+
+  // 2단계: 오투입 보정 대상 leaf 전체(전체 레시피 기준, 범위 필터는 아래에서 따로 적용).
+  const misdoseLeaves = useMemo(() => {
+    if (!recipeDetail) return [];
+    const out = [];
+    for (const m of baseMaterials) {
+      const key = keyOf(m);
+      const amt = topAmounts[key];
+      if (m.material_id != null && splitSet.has(m.material_id)) {
+        out.push(...expandLeaf(m.material_id, m.name, amt, m.role, m.material_id, m.name, [m.name], 0, null, null).map((n) => ({ ...n, fromSplit: true })));
+      } else {
+        out.push({ key, materialId: m.material_id, name: m.name, baselineKg: amt, role: m.role, topId: m.material_id, topName: m.name, path: [m.name], originalAmount: null, originalUnit: null, fromSplit: false });
+      }
+    }
+    return out;
+  }, [baseMaterials, topAmounts, splitSet, bomByMaterialId]);
+
+  const scopedLeaves = useMemo(
+    () => (scope === 'subOnly' ? misdoseLeaves.filter((n) => n.fromSplit) : misdoseLeaves),
+    [misdoseLeaves, scope]
+  );
+  const scopedBaselineTotalKg = useMemo(
+    () => scopedLeaves.reduce((s, n) => s + (n.baselineKg || 0), 0),
+    [scopedLeaves]
+  );
+
+  const misdoseActualsByKey = useMemo(() => {
+    const out = {};
+    for (const n of scopedLeaves) {
+      const raw = misdoseActuals[n.key];
+      if (raw !== undefined && raw !== null && raw !== '') out[n.key] = raw;
+      else if (assumeRestBaseline && n.baselineKg != null) out[n.key] = n.baselineKg;
+    }
+    return out;
+  }, [scopedLeaves, misdoseActuals, assumeRestBaseline]);
+
+  const misdoseCalc = useMemo(() => {
+    if (!recipeDetail || mode !== 'misdose') return null;
+    if (scopedLeaves.length === 0) return { error: '보정 범위에 원료가 없습니다. 하위 개별 투입으로 전환할 원료를 선택하거나 범위를 "전체 레시피"로 바꾸세요.' };
+    const unconvertible = scopedLeaves.filter((n) => n.unconvertible || n.baselineKg == null);
+    if (unconvertible.length > 0) {
+      return { error: `질량 단위(g/kg 등)로 환산할 수 없는 항목이 있어 계산할 수 없습니다: ${unconvertible.map((n) => n.name).join(', ')}` };
+    }
+    return computeMisdoseCorrection(scopedLeaves, misdoseActualsByKey);
+  }, [scopedLeaves, misdoseActualsByKey, recipeDetail, mode]);
+
+  function leavesForMaterial(materialId) {
+    return misdoseLeaves.filter((n) => n.topId === materialId);
+  }
+  function applySplitSwitch(materialId, toSplit, affectedKeys) {
+    setSplitSet((s) => { const next = new Set(s); if (toSplit) next.add(materialId); else next.delete(materialId); return next; });
+    setMisdoseActuals((a) => { const next = { ...a }; for (const k of affectedKeys) delete next[k]; return next; });
     setSaved(false);
   }
-  function setActualValue(key, value) {
-    setActuals((a) => ({ ...a, [key]: value }));
-    setSaved(false);
+  function requestToggleSplit(materialId, name) {
+    const toSplit = !splitSet.has(materialId);
+    const affectedKeys = leavesForMaterial(materialId).map((n) => n.key);
+    const hasInput = affectedKeys.some((k) => misdoseActuals[k] !== undefined && misdoseActuals[k] !== '');
+    if (hasInput) setPendingSwitch({ materialId, name, toSplit, affectedKeys });
+    else applySplitSwitch(materialId, toSplit, affectedKeys);
   }
 
-  // 레시피는 유지하되, 입력한 목표 총투입량·실제 투입량·저장 상태만 처음 상태로 되돌린다.
-  function resetInputs() {
-    setTargetTotal('');
-    setActuals({});
-    setActiveActualKeys(new Set());
+  function setMisdoseActual(key, value) { setMisdoseActuals((a) => ({ ...a, [key]: value })); setSaved(false); }
+  function setMisdoseActualFromDelta(key, baselineKg, deltaStr) {
+    if (deltaStr === '' || baselineKg == null) return;
+    const d = Number(deltaStr);
+    if (!Number.isFinite(d)) return;
+    setMisdoseActual(key, String(baselineKg + d));
+  }
+  function resetMisdoseInputs() {
+    setMisdoseActuals({});
+    setAssumeRestBaseline(false);
     setSaved(false);
     setSaveError('');
     setCopyNote('');
   }
 
-  // 실제 투입량을 입력한 원료(오투입 대상)만 추려 초과 투입량·보정 비율을 보여준다.
-  const misdoseRows = useMemo(() => {
-    if (!calc || calc.error) return [];
-    return calc.rows.filter((r) => r.actualKg != null && r.baselineKg > 0).map((r) => ({
-      ...r, excessKg: r.actualKg - r.baselineKg, ratioPct: (r.actualKg / r.baselineKg - 1) * 100,
-    }));
-  }, [calc]);
+  const additionalTotalKg = useMemo(() => (preCalc && !preCalc.error ? preCalc.rows.reduce((s, r) => s + r.additionalKg, 0) : 0), [preCalc]);
 
-  const additionalTotalKg = useMemo(() => (calc && !calc.error ? calc.rows.reduce((s, r) => s + r.additionalKg, 0) : 0), [calc]);
-
-  async function copyAdditional() {
-    if (!calc || calc.error) return;
-    const lines = calc.rows.map((r) => `${r.name}: ${formatKgAuto(r.additionalKg)}`);
+  async function copyPreAdditional() {
+    if (!preCalc || preCalc.error) return;
+    const lines = preCalc.rows.map((r) => `${r.name}: ${formatKgAuto(r.additionalKg)}`);
     lines.push(`합계: ${formatKgAuto(additionalTotalKg)}`);
-    const text = lines.join('\n');
-    try {
-      await navigator.clipboard.writeText(text);
-      setCopyNote('복사되었습니다.');
-    } catch {
-      setCopyNote('복사에 실패했습니다. 브라우저 권한을 확인하세요.');
-    }
+    try { await navigator.clipboard.writeText(lines.join('\n')); setCopyNote('복사되었습니다.'); }
+    catch { setCopyNote('복사에 실패했습니다. 브라우저 권한을 확인하세요.'); }
+  }
+  async function copyMisdoseAdditional() {
+    if (!misdoseCalc || misdoseCalc.error) return;
+    const lines = misdoseCalc.rows.map((r) => `${pathLabel(r)}: ${r.additionalKg > 1e-6 ? formatKgAuto(r.additionalKg) : '추가 없음'}`);
+    lines.push(`합계: ${formatKgAuto(misdoseCalc.additionalTotalKg)}`);
+    try { await navigator.clipboard.writeText(lines.join('\n')); setCopyNote('복사되었습니다.'); }
+    catch { setCopyNote('복사에 실패했습니다. 브라우저 권한을 확인하세요.'); }
   }
 
   async function saveCorrection() {
+    const calc = mode === 'pre' ? preCalc : misdoseCalc;
     if (!calc || calc.error) return;
     if (!selectedProductionId) { setSaveError('연결할 생산기록을 선택하세요.'); return; }
     setSaving(true);
     setSaveError('');
     try {
+      const rows = mode === 'pre'
+        ? calc.rows
+        : {
+            mode: 'misdose',
+            scope,
+            k: calc.k,
+            limitingName: calc.limitingName,
+            baselineTotalKg: calc.baselineTotalKg,
+            actualTotalKg: calc.actualTotalKg,
+            correctedTotalKg: calc.correctedTotalKg,
+            additionalTotalKg: calc.additionalTotalKg,
+            items: calc.rows.map((r) => ({
+              key: r.key, material_id: r.materialId, name: r.name, path: r.path, role: r.role,
+              baselineKg: r.baselineKg, actualKg: r.actualKg, targetKg: r.targetKg, additionalKg: r.additionalKg,
+              originalAmount: r.originalAmount, originalUnit: r.originalUnit,
+            })),
+          };
       await api.post('/blend-corrections', {
         production_id: Number(selectedProductionId),
         recipe_id: recipeDetail?.id ?? null,
         recipe_name_snapshot: recipeDetail?.name ?? null,
         target_total_kg: targetTotal !== '' ? Number(targetTotal) : null,
-        rows: calc.rows,
-        warning: calc.warning || null,
+        rows,
+        warning: mode === 'misdose' && scope === 'subOnly' ? '하위 혼합 배합군만 보정(MDI 등 나머지 배합군은 변경하지 않음)' : (calc.warning || null),
         worker: worker || null,
       });
       if (worker) saveLastWorker(worker);
@@ -175,11 +323,13 @@ export default function BlendCorrection() {
     ? productions.filter((p) => `${p.specimen_no || ''} ${p.lot || ''} ${p.product_type || ''} ${p.recipe_name || ''}`.toLowerCase().includes(productionQuery.toLowerCase()))
     : productions;
 
+  const splittableMaterials = baseMaterials.filter((m) => m.material_id != null && effectiveBom(m.material_id).length > 0);
+
   return (
     <div>
       <div className="page-header no-print">
         <h1>세부배합비 보정 계산</h1>
-        <p>저장된 레시피를 불러와 목표 총투입량에 맞게 환산하거나, 오투입된 원료의 실제 투입량을 입력하면 나머지 원료의 추가 투입량을 계산합니다. 원본 레시피는 바뀌지 않습니다.</p>
+        <p>저장된 레시피를 불러와 목표 총투입량에 맞게 환산하거나, 이미 투입한(또는 일부 투입한) 원료의 실제 투입량을 입력해 나머지 원료의 추가 투입량을 계산합니다. 원본 레시피는 바뀌지 않습니다.</p>
       </div>
 
       <div className="card no-print">
@@ -203,151 +353,266 @@ export default function BlendCorrection() {
               <input
                 id="bc-target" type="number" step="any" value={targetTotal}
                 onChange={(e) => { setTargetTotal(e.target.value); setSaved(false); }}
-                placeholder={calc && !calc.error ? `기준 총량 ${formatKgAuto(calc.baselineTotalKg)}` : ''}
+                placeholder={preCalc && !preCalc.error ? `기준 총량 ${formatKgAuto(preCalc.baselineTotalKg)}` : ''}
               />
             </div>
             <p className="hint-text" style={{ marginTop: -4 }}>
-              비워두면 기준 배합 그대로 계산합니다. 원료별 '실제 투입량'을 입력하면 그 원료는 오투입으로 간주해, 더 이상 덜어낼 수 없는 그 양을 기준으로 나머지 원료의 추가 투입량을 다시 계산합니다.
+              비워두면 레시피에 저장된 투입량 그대로를 '이번 작업 기준 투입량'으로 씁니다. 입력하면 아래 두 단계 모두 이 비율로 환산된 값을 기준으로 계산합니다.
             </p>
           </div>
 
-          {calc?.error && <div className="card no-print"><p className="error-text">{calc.error}</p></div>}
+          <div className="card no-print">
+            <div style={{ display: 'flex', gap: 8 }}>
+              <button type="button" className={`btn-ghost${mode === 'pre' ? ' active' : ''}`} onClick={() => setMode('pre')}>① 투입 전 배합량 계산</button>
+              <button type="button" className={`btn-ghost${mode === 'misdose' ? ' active' : ''}`} onClick={() => setMode('misdose')}>② 오투입 보정(이미 투입함)</button>
+            </div>
+          </div>
 
-          {calc && !calc.error && (
+          {mode === 'pre' && (
             <>
-              {calc.warning && <div className="card no-print"><p className="error-text">{calc.warning}</p></div>}
+              {preCalc?.error && <div className="card no-print"><p className="error-text">{preCalc.error}</p></div>}
+              {preCalc && !preCalc.error && (
+                <>
+                  <div className="card no-print">
+                    <div className="section-title" style={{ marginTop: 0 }}>원료별 기준 투입량(이번 작업)</div>
+                    <table>
+                      <thead><tr><th>원료명</th><th>레시피 투입량</th><th>이번 작업 기준 투입량</th><th>추가량</th></tr></thead>
+                      <tbody>
+                        {preCalc.rows.map((r) => {
+                          const bom = effectiveBom(r.material_id);
+                          return (
+                            <Fragment key={r.key}>
+                              <tr>
+                                <td>{r.name}</td>
+                                <td>{formatKgAuto(r.baselineKg)}</td>
+                                <td>{formatKgAuto(r.targetKg)}</td>
+                                <td style={{ fontWeight: 700 }}>{formatKgAuto(r.additionalKg)}</td>
+                              </tr>
+                              {bom.length > 0 && (
+                                <tr>
+                                  <td colSpan={4} style={{ paddingTop: 0 }}>
+                                    <details className="field-details">
+                                      <summary>하위 구성 보기 (이번 작업 기준 {formatKgAuto(r.targetKg)} 기준으로 환산)</summary>
+                                      {(() => {
+                                        const { rows: scaled, error: scaleError } = scaleComponents(bom, r.targetKg, 'kg');
+                                        if (scaleError) return <div className="error-text" style={{ fontSize: 12 }}>{scaleError}</div>;
+                                        return scaled.map((c) => (
+                                          <div className="detail-kv-row" key={c.component_material_id}>
+                                            <span className="k">{c.component_name} <span style={{ color: 'var(--text-muted)' }}>(원본 {c.amount}{c.unit})</span></span>
+                                            <span>{c.scaledUnit === 'kg' ? formatKgAuto(c.scaledAmount) : `${c.scaledAmount} ${c.scaledUnit}`}</span>
+                                          </div>
+                                        ));
+                                      })()}
+                                    </details>
+                                  </td>
+                                </tr>
+                              )}
+                            </Fragment>
+                          );
+                        })}
+                        <tr style={{ fontWeight: 700 }}><td colSpan={3} style={{ textAlign: 'right' }}>합계</td><td>{formatKgAuto(additionalTotalKg)}</td></tr>
+                      </tbody>
+                    </table>
+                    <div style={{ display: 'flex', gap: 8, marginTop: 10, flexWrap: 'wrap', alignItems: 'center' }}>
+                      <button type="button" className="btn-ghost" onClick={copyPreAdditional}>추가 투입량 복사</button>
+                      <button type="button" className="btn-ghost" onClick={() => window.print()}>추가 투입량 인쇄</button>
+                      {copyNote && <span className="hint-text" style={{ margin: 0 }}>{copyNote}</span>}
+                    </div>
+                  </div>
+                  <div className="print-only">
+                    <h2>추가 투입량 - {recipeDetail.name} (투입 전 배합량 계산)</h2>
+                    <p>생성일시 {new Date().toLocaleString('ko-KR')} · 대외비</p>
+                    <table>
+                      <thead><tr><th>원료명</th><th>추가량</th></tr></thead>
+                      <tbody>
+                        {preCalc.rows.map((r) => <tr key={r.key}><td>{r.name}</td><td>{r.additionalKg > 1e-6 ? formatKgAuto(r.additionalKg) : '추가 없음'}</td></tr>)}
+                        <tr style={{ fontWeight: 700 }}><td>합계</td><td>{formatKgAuto(additionalTotalKg)}</td></tr>
+                      </tbody>
+                    </table>
+                  </div>
+                </>
+              )}
+            </>
+          )}
 
-              {misdoseRows.length > 0 && (
+          {mode === 'misdose' && (
+            <>
+              {splittableMaterials.length > 0 && (
                 <div className="card no-print">
-                  <div className="section-title" style={{ marginTop: 0 }}>오투입 보정 조건</div>
-                  <table>
-                    <thead><tr><th>원료명</th><th>기준 투입량</th><th>실제 투입량</th><th>초과 투입량</th><th>보정 비율</th></tr></thead>
-                    <tbody>
-                      {misdoseRows.map((r) => (
-                        <tr key={r.key}>
-                          <td>{r.name}</td>
-                          <td>{formatKgAuto(r.baselineKg)}</td>
-                          <td>{formatKgAuto(r.actualKg)}</td>
-                          <td>{formatSignedKgAuto(r.excessKg)}</td>
-                          <td>{formatSignedPercent(r.ratioPct)}</td>
-                        </tr>
-                      ))}
-                    </tbody>
-                  </table>
+                  <div className="section-title" style={{ marginTop: 0 }}>하위 원료 개별 투입 전환</div>
+                  <p className="hint-text" style={{ marginTop: -4 }}>혼합물을 통째로 투입했다면 그대로 두고, 그 하위 원료(예: YV220·H₂O)를 각각 따로 투입/보정하려면 '하위 개별 투입'으로 바꾸세요. 같은 원료에 상위·하위 실제량을 동시에 입력할 수 없습니다.</p>
+                  {splittableMaterials.map((m) => {
+                    const isSplit = splitSet.has(m.material_id);
+                    return (
+                      <div key={m.material_id} style={{ display: 'flex', gap: 8, alignItems: 'center', marginBottom: 8, flexWrap: 'wrap' }}>
+                        <span style={{ minWidth: 160 }}>{m.name}</span>
+                        <button type="button" className={`btn-ghost${!isSplit ? ' active' : ''}`} onClick={() => requestToggleSplit(m.material_id, m.name)} disabled={!isSplit}>통째로 투입</button>
+                        <button type="button" className={`btn-ghost${isSplit ? ' active' : ''}`} onClick={() => requestToggleSplit(m.material_id, m.name)} disabled={isSplit}>하위 개별 투입</button>
+                        {isSplit && (
+                          <label style={{ fontSize: 12, color: 'var(--text-muted)', display: 'flex', alignItems: 'center', gap: 4 }}>
+                            <input
+                              type="checkbox" checked={bomSourceOverride[m.material_id] === 'bomTotal'}
+                              onChange={(e) => setBomSourceOverride((b) => ({ ...b, [m.material_id]: e.target.checked ? 'bomTotal' : undefined }))}
+                            />
+                            하위 구성 원본 합계로 작업량 불러오기
+                          </label>
+                        )}
+                      </div>
+                    );
+                  })}
                 </div>
               )}
 
               <div className="card no-print">
-                <div className="section-title" style={{ marginTop: 0 }}>원료별 기준량 · 실제량 · 추가량</div>
-                <p className="hint-text" style={{ marginTop: -4 }}>
-                  계산은 반올림 전 수치를 그대로 쓰고, 화면 표시만 1kg 미만이면 g 단위로 자동 전환합니다. MDI 원료는 단순 비례 계산값이므로 실제 사용 전 별도 배합(액비) 기준으로 꼭 검증하세요.
-                </p>
-                <table>
-                  <thead><tr><th>원료명</th><th>기준량</th><th>실제량</th><th>추가량</th><th></th></tr></thead>
-                  <tbody>
-                    {calc.rows.map((r) => {
-                      const active = activeActualKeys.has(r.key);
-                      const bom = effectiveBom(r.material_id);
-                      const isMdi = MDI_ROLES.includes(r.role);
-                      return (
-                        <Fragment key={r.key}>
-                          <tr>
-                            <td>
-                              {r.name}
-                              {isMdi && <span className="badge" style={{ marginLeft: 6 }} title="단순 비례 계산값입니다. 실제 사용 전 배합(액비) 기준으로 별도 검증하세요.">MDI 참고</span>}
-                            </td>
-                            <td>{formatKgAuto(r.targetKg)}</td>
-                            <td>
-                              {active ? (
-                                <input
-                                  type="number" step="any" style={{ width: 100 }}
-                                  value={actuals[r.key] ?? ''} onChange={(e) => setActualValue(r.key, e.target.value)}
-                                />
-                              ) : (r.actualKg != null ? formatKgAuto(r.actualKg) : '-')}
-                            </td>
-                            <td style={{ fontWeight: 700 }}>{formatKgAuto(r.additionalKg)}</td>
-                            <td><button type="button" className="btn-ghost" onClick={() => toggleActual(r.key)}>{active ? '입력 취소' : '실제 투입량 입력'}</button></td>
-                          </tr>
-                          {bom.length > 0 && (
-                            <tr>
-                              <td colSpan={5} style={{ paddingTop: 0 }}>
-                                <details className="field-details">
-                                  <summary>하위 구성 보기 (기준량 {formatKgAuto(r.targetKg)} 기준)</summary>
-                                  {(() => {
-                                    const { rows: scaled, error: scaleError } = scaleComponents(bom, r.targetKg, 'kg');
-                                    if (scaleError) return <div className="error-text" style={{ fontSize: 12 }}>{scaleError}</div>;
-                                    return scaled.map((c) => (
-                                      <div className="detail-kv-row" key={c.component_material_id}>
-                                        <span className="k">{c.component_name}</span>
-                                        <span>{c.scaledUnit === 'kg' ? formatKgAuto(c.scaledAmount) : `${c.scaledAmount} ${c.scaledUnit}`}</span>
-                                      </div>
-                                    ));
-                                  })()}
-                                </details>
-                              </td>
-                            </tr>
-                          )}
-                        </Fragment>
-                      );
-                    })}
-                    <tr style={{ fontWeight: 700 }}>
-                      <td colSpan={3} style={{ textAlign: 'right' }}>합계</td>
-                      <td>{formatKgAuto(additionalTotalKg)}</td>
-                      <td></td>
-                    </tr>
-                  </tbody>
-                </table>
-                <div style={{ display: 'flex', gap: 8, marginTop: 10, flexWrap: 'wrap', alignItems: 'center' }}>
-                  <button type="button" className="btn-ghost" onClick={copyAdditional}>추가 투입량 복사</button>
-                  <button type="button" className="btn-ghost" onClick={() => window.print()}>추가 투입량 인쇄</button>
-                  <button type="button" className="btn-ghost" onClick={resetInputs}>계산 초기화</button>
-                  {copyNote && <span className="hint-text" style={{ margin: 0 }}>{copyNote}</span>}
+                <div className="section-title" style={{ marginTop: 0 }}>보정 범위</div>
+                <div style={{ display: 'flex', gap: 16, flexWrap: 'wrap' }}>
+                  <label style={{ display: 'flex', gap: 6, alignItems: 'center' }}>
+                    <input type="radio" name="bc-scope" checked={scope === 'all'} onChange={() => setScope('all')} />전체 레시피 보정(MDI 포함, 단순 비례 참고)
+                  </label>
+                  <label style={{ display: 'flex', gap: 6, alignItems: 'center' }}>
+                    <input type="radio" name="bc-scope" checked={scope === 'subOnly'} disabled={splitSet.size === 0} onChange={() => setScope('subOnly')} />
+                    하위 혼합 배합군만 보정(MDI·다른 배합군은 변경 안 함)
+                  </label>
                 </div>
-              </div>
-
-              <div className="print-only">
-                <h2>추가 투입량 - {recipeDetail.name}</h2>
-                <p>{new Date().toLocaleString('ko-KR')}</p>
-                <table>
-                  <thead><tr><th>원료명</th><th>추가량</th></tr></thead>
-                  <tbody>
-                    {calc.rows.map((r) => <tr key={r.key}><td>{r.name}</td><td>{formatKgAuto(r.additionalKg)}</td></tr>)}
-                    <tr style={{ fontWeight: 700 }}><td>합계</td><td>{formatKgAuto(additionalTotalKg)}</td></tr>
-                  </tbody>
-                </table>
-                <p style={{ fontSize: 12 }}>주의: 배합 비율을 기준으로 계산한 결과입니다. 실제 발포 전 MDI 반응비 및 공정 조건을 별도 검토해야 합니다.</p>
+                {splitSet.size === 0 && <p className="hint-text" style={{ marginBottom: 0 }}>하위 혼합 배합군만 보정하려면 위에서 먼저 '하위 개별 투입'으로 전환할 원료를 선택하세요.</p>}
+                <p className="hint-text" style={{ marginBottom: 0 }}>선택한 범위의 기준 총량(이번 작업): <strong>{formatKgAuto(scopedBaselineTotalKg)}</strong>{targetTotal !== '' && ' (목표 총투입량 환산 적용됨)'}</p>
               </div>
 
               <div className="card no-print">
-                <div className="section-title" style={{ marginTop: 0 }}>생산기록에 연결해 저장</div>
-                <p className="hint-text" style={{ marginTop: -4 }}>이 계산 결과만 생산기록에 연결해 보존합니다. 원본 레시피는 바뀌지 않습니다.</p>
-                {saveError && <div className="error-text">{saveError}</div>}
-                {saved && !saveError && <p className="hint-text" style={{ color: 'var(--ok)' }}>저장되었습니다.</p>}
-                <div className="grid grid-2">
-                  <div className="field">
-                    <label htmlFor="bc-production-q">생산기록 검색 (시편번호/LOT/제품)</label>
-                    <input id="bc-production-q" value={productionQuery} onChange={(e) => setProductionQuery(e.target.value)} />
-                  </div>
-                  <div className="field">
-                    <label htmlFor="bc-production">연결할 생산기록</label>
-                    <select id="bc-production" value={selectedProductionId} onChange={(e) => { setSelectedProductionId(e.target.value); setSaved(false); }}>
-                      <option value="">선택</option>
-                      {filteredProductions.slice(0, 200).map((p) => (
-                        <option key={p.id} value={p.id}>{p.production_date} · {p.product_type || ''} · {p.recipe_name || ''} · 시편 {p.specimen_no || p.lot || ''}</option>
-                      ))}
-                    </select>
-                  </div>
-                  <div className="field">
-                    <label htmlFor="bc-worker">작업자</label>
-                    <input id="bc-worker" value={worker} onChange={(e) => setWorker(e.target.value)} />
-                  </div>
+                <div className="section-title" style={{ marginTop: 0 }}>실제 투입량 입력</div>
+                <label style={{ display: 'flex', gap: 6, alignItems: 'center', marginBottom: 10 }}>
+                  <input type="checkbox" checked={assumeRestBaseline} onChange={(e) => { setAssumeRestBaseline(e.target.checked); setSaved(false); }} />
+                  나머지 원료는 기준량대로 투입 완료(미입력 원료의 실제량을 기준량으로 간주)
+                </label>
+                <ResponsiveTable
+                  columns={[
+                    { key: 'name', label: '원료명', render: (r) => (
+                        <span>{pathLabel(r)}{MDI_ROLES.includes(r.role) && <span className="badge" style={{ marginLeft: 6 }} title="단순 비례 계산값입니다. 실제 사용 전 배합(액비) 기준으로 별도 검증하세요.">MDI 참고</span>}</span>
+                      ) },
+                    { key: 'baselineKg', label: '기준 투입량', render: (r) => (
+                        <span>{formatKgAuto(r.baselineKg)}{r.originalAmount != null && <div className="hint-text" style={{ margin: 0 }}>원본 {r.originalAmount}{r.originalUnit}</div>}</span>
+                      ) },
+                    { key: 'actualKg', label: '실제 투입량', render: (r) => {
+                        const assumed = assumeRestBaseline && (misdoseActuals[r.key] === undefined || misdoseActuals[r.key] === '');
+                        return (
+                          <span style={{ display: 'flex', gap: 4, alignItems: 'center', flexWrap: 'wrap' }}>
+                            <input
+                              type="number" step="any" style={{ width: 90 }}
+                              value={misdoseActuals[r.key] ?? ''}
+                              placeholder={assumed ? String(r.baselineKg) : '미입력'}
+                              onChange={(e) => setMisdoseActual(r.key, e.target.value)}
+                            />
+                            <input
+                              type="number" step="any" style={{ width: 70 }} placeholder="+추가량"
+                              onChange={(e) => setMisdoseActualFromDelta(r.key, r.baselineKg, e.target.value)}
+                            />
+                          </span>
+                        );
+                      } },
+                  ]}
+                  rows={scopedLeaves}
+                  rowKey={(r) => r.key}
+                />
+                <div style={{ display: 'flex', gap: 8, marginTop: 10 }}>
+                  <button type="button" className="btn-ghost" onClick={resetMisdoseInputs}>계산 초기화</button>
                 </div>
-                <button type="button" className="btn-primary" onClick={saveCorrection} disabled={saving}>{saving ? '저장 중…' : '계산 결과 저장'}</button>
               </div>
+
+              {misdoseCalc?.error && <div className="card no-print"><p className="error-text">{misdoseCalc.error}</p></div>}
+
+              {misdoseCalc && !misdoseCalc.error && (
+                <>
+                  <div className="card no-print">
+                    <div className="section-title" style={{ marginTop: 0 }}>오투입 보정 결과</div>
+                    <div className="detail-kv-row"><span className="k">보정 기준 원료</span><span>{misdoseCalc.limitingName || '-'}</span></div>
+                    <div className="detail-kv-row"><span className="k">보정 배수</span><span>×{Math.round(misdoseCalc.k * 10000) / 10000} ({formatSignedPercent((misdoseCalc.k - 1) * 100)})</span></div>
+                    <div className="detail-kv-row"><span className="k">기존 총량</span><span>{formatKgAuto(misdoseCalc.baselineTotalKg)}</span></div>
+                    <div className="detail-kv-row"><span className="k">실제 총량</span><span>{formatKgAuto(misdoseCalc.actualTotalKg)}</span></div>
+                    <div className="detail-kv-row"><span className="k">추가량 합계</span><span style={{ fontWeight: 700 }}>{formatKgAuto(misdoseCalc.additionalTotalKg)}</span></div>
+                    <div className="detail-kv-row"><span className="k">보정 후 총량</span><span>{formatKgAuto(misdoseCalc.correctedTotalKg)}</span></div>
+                  </div>
+
+                  <div className="card no-print">
+                    <ResponsiveTable
+                      columns={[
+                        { key: 'name', label: '원료명', render: (r) => (<span>{pathLabel(r)}{MDI_ROLES.includes(r.role) && <span className="badge" style={{ marginLeft: 6 }}>MDI 참고</span>}</span>) },
+                        { key: 'baselineKg', label: '기준 투입량', render: (r) => formatKgAuto(r.baselineKg) },
+                        { key: 'actualKg', label: '실제 투입량', render: (r) => formatKgAuto(r.actualKg) },
+                        { key: 'excessKg', label: '초과·부족량', render: (r) => formatSignedKgAuto(r.excessKg) },
+                        { key: 'additionalKg', label: '추가 투입량', render: (r) => <strong>{formatKgAuto(r.additionalKg)}</strong> },
+                        { key: 'targetKg', label: '보정 후 총량', render: (r) => formatKgAuto(r.targetKg) },
+                      ]}
+                      rows={misdoseCalc.rows}
+                      rowKey={(r) => r.key}
+                    />
+                    <div style={{ display: 'flex', gap: 8, marginTop: 10, flexWrap: 'wrap', alignItems: 'center' }}>
+                      <button type="button" className="btn-ghost" onClick={copyMisdoseAdditional}>추가 투입량 복사</button>
+                      <button type="button" className="btn-ghost" onClick={() => window.print()}>추가 투입량 인쇄</button>
+                      {copyNote && <span className="hint-text" style={{ margin: 0 }}>{copyNote}</span>}
+                    </div>
+                  </div>
+
+                  <div className="print-only">
+                    <h2>추가 투입량 - {recipeDetail.name} (오투입 보정)</h2>
+                    <p>
+                      보정 범위: {scope === 'subOnly' ? '하위 혼합 배합군만' : '전체 레시피(MDI 포함)'} · 생성일시 {new Date().toLocaleString('ko-KR')} · 대외비
+                    </p>
+                    <table>
+                      <thead><tr><th>원료명</th><th>추가량</th></tr></thead>
+                      <tbody>
+                        {misdoseCalc.rows.map((r) => <tr key={r.key}><td>{pathLabel(r)}</td><td>{r.additionalKg > 1e-6 ? formatKgAuto(r.additionalKg) : '추가 없음'}</td></tr>)}
+                        <tr style={{ fontWeight: 700 }}><td>합계</td><td>{formatKgAuto(misdoseCalc.additionalTotalKg)}</td></tr>
+                      </tbody>
+                    </table>
+                    <p style={{ fontSize: 12 }}>주의: 배합 비율을 기준으로 계산한 결과입니다. 실제 발포 전 MDI 반응비 및 공정 조건을 별도 검토해야 합니다.</p>
+                  </div>
+                </>
+              )}
             </>
           )}
+
+          <div className="card no-print">
+            <div className="section-title" style={{ marginTop: 0 }}>생산기록에 연결해 저장</div>
+            <p className="hint-text" style={{ marginTop: -4 }}>지금 보고 있는 계산 결과만 생산기록에 연결해 보존합니다. 원본 레시피는 바뀌지 않습니다.</p>
+            {saveError && <div className="error-text">{saveError}</div>}
+            {saved && !saveError && <p className="hint-text" style={{ color: 'var(--ok)' }}>저장되었습니다.</p>}
+            <div className="grid grid-2">
+              <div className="field">
+                <label htmlFor="bc-production-q">생산기록 검색 (시편번호/LOT/제품)</label>
+                <input id="bc-production-q" value={productionQuery} onChange={(e) => setProductionQuery(e.target.value)} />
+              </div>
+              <div className="field">
+                <label htmlFor="bc-production">연결할 생산기록</label>
+                <select id="bc-production" value={selectedProductionId} onChange={(e) => { setSelectedProductionId(e.target.value); setSaved(false); }}>
+                  <option value="">선택</option>
+                  {filteredProductions.slice(0, 200).map((p) => (
+                    <option key={p.id} value={p.id}>{p.production_date} · {p.product_type || ''} · {p.recipe_name || ''} · 시편 {p.specimen_no || p.lot || ''}</option>
+                  ))}
+                </select>
+              </div>
+              <div className="field">
+                <label htmlFor="bc-worker">작업자</label>
+                <input id="bc-worker" value={worker} onChange={(e) => setWorker(e.target.value)} />
+              </div>
+            </div>
+            <button
+              type="button" className="btn-primary" onClick={saveCorrection} disabled={saving || (mode === 'pre' ? !preCalc || !!preCalc.error : !misdoseCalc || !!misdoseCalc.error)}
+            >
+              {saving ? '저장 중…' : '계산 결과 저장'}
+            </button>
+          </div>
         </>
       )}
+
+      <ConfirmDialog
+        open={!!pendingSwitch}
+        title="입력값이 초기화됩니다"
+        message={`'${pendingSwitch?.name || ''}'의 투입 방식을 바꾸면 이 원료에 입력해 둔 실제 투입량이 초기화됩니다. 계속할까요?`}
+        continueLabel="취소"
+        discardLabel="전환하고 초기화"
+        onContinue={() => setPendingSwitch(null)}
+        onDiscard={() => { if (pendingSwitch) applySplitSwitch(pendingSwitch.materialId, pendingSwitch.toSplit, pendingSwitch.affectedKeys); setPendingSwitch(null); }}
+      />
     </div>
   );
 }

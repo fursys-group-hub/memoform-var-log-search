@@ -11,7 +11,9 @@ app.post('/', async (c) => {
   if (!production_id) return c.json({ error: '연결할 생산기록을 선택하세요.' }, 400);
   const production = await db.prepare('SELECT id FROM production_records WHERE id = ?').bind(production_id).first();
   if (!production) return c.json({ error: '선택한 생산기록을 찾을 수 없습니다.' }, 404);
-  if (!Array.isArray(rows) || rows.length === 0) return c.json({ error: '계산 결과가 없습니다.' }, 400);
+  // rows는 '투입 전 배합량 계산'(배열)과 '오투입 보정'({ mode, scope, k, ..., items: [...] }) 두 형태를 모두 받는다.
+  const hasRows = Array.isArray(rows) ? rows.length > 0 : !!(rows && Array.isArray(rows.items) && rows.items.length > 0);
+  if (!hasRows) return c.json({ error: '계산 결과가 없습니다.' }, 400);
   const result = await db
     .prepare(
       `INSERT INTO blend_corrections (production_id, recipe_id, recipe_name_snapshot, target_total_kg, rows_json, warning, worker)
