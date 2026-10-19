@@ -57,6 +57,12 @@ export default function BlendCorrection() {
   const [pendingSwitch, setPendingSwitch] = useState(null); // { materialId, name, toSplit, affectedKeys }
   const [copyNote, setCopyNote] = useState('');
 
+  // 간단 모드(기본 화면) - 이미 섞어 버린 1개 원료의 초과 투입량만 입력해 나머지 추가량을 바로 본다.
+  const [simpleBaseTotalInput, setSimpleBaseTotalInput] = useState(''); // '기준 혼합량' 수동 수정(선택)
+  const [simpleSelectedKey, setSimpleSelectedKey] = useState(''); // 잘못 넣은 원료
+  const [simpleExcess, setSimpleExcess] = useState(''); // 기준보다 더 넣은 양(kg)
+  const [simpleCopyNote, setSimpleCopyNote] = useState('');
+
   const [productions, setProductions] = useState([]);
   const [productionQuery, setProductionQuery] = useState('');
   const [selectedProductionId, setSelectedProductionId] = useState('');
@@ -71,6 +77,10 @@ export default function BlendCorrection() {
   }, []);
 
   useEffect(() => {
+    setSimpleBaseTotalInput('');
+    setSimpleSelectedKey('');
+    setSimpleExcess('');
+    setSimpleCopyNote('');
     setTargetTotal('');
     setMode('pre');
     setSplitSet(new Set());
@@ -182,6 +192,74 @@ export default function BlendCorrection() {
       out.push(...expandLeaf(c.component_material_id, c.component_name, c.scaledAmount, role, topId, topName, nextPath, depth + 1, c.amount, c.unit));
     }
     return out;
+  }
+
+  // 간단 모드 - MDI를 제외한 모든 원료를 '하위 구성(실제 혼합 배합) 원본 합계' 기준으로 펼친다.
+  // 상위 투입량(1.5kg 시험발포량 등)으로 계산하지 않고, 하위 구성이 있으면 그 원본 합계를 그대로 쓴다.
+  const simpleLeaves = useMemo(() => {
+    if (!recipeDetail) return [];
+    const out = [];
+    for (const m of baseMaterials) {
+      if (MDI_ROLES.includes(m.role)) continue;
+      const recipeKg = toKg(m.amount, m.unit);
+      if (m.material_id != null && effectiveBom(m.material_id).length > 0) {
+        const bomTotal = bomOriginalTotalKg(m.material_id);
+        out.push(...expandLeaf(m.material_id, m.name, bomTotal != null ? bomTotal : recipeKg, m.role, m.material_id, m.name, [m.name], 0, null, null));
+      } else {
+        out.push({ key: keyOf(m), materialId: m.material_id, name: m.name, baselineKg: recipeKg, role: m.role, topId: m.material_id, topName: m.name, path: [m.name], originalAmount: null, originalUnit: null });
+      }
+    }
+    return out;
+  }, [baseMaterials, bomByMaterialId, recipeDetail]);
+
+  const simpleRawTotalKg = useMemo(() => simpleLeaves.reduce((s, n) => s + (n.baselineKg || 0), 0), [simpleLeaves]);
+
+  // 기준 혼합량을 직접 수정하면(선택) 그 비율로 모든 leaf의 기준량을 함께 환산한다.
+  const simpleScale = useMemo(() => {
+    if (simpleBaseTotalInput === '') return 1;
+    const t = Number(simpleBaseTotalInput);
+    if (!Number.isFinite(t) || t <= 0 || !(simpleRawTotalKg > 0)) return null;
+    return t / simpleRawTotalKg;
+  }, [simpleBaseTotalInput, simpleRawTotalKg]);
+
+  const simpleScaledLeaves = useMemo(
+    () => (simpleScale == null ? simpleLeaves : simpleLeaves.map((n) => ({ ...n, baselineKg: n.baselineKg != null ? n.baselineKg * simpleScale : null }))),
+    [simpleLeaves, simpleScale]
+  );
+  const simpleBaselineTotalKg = useMemo(() => simpleScaledLeaves.reduce((s, n) => s + (n.baselineKg || 0), 0), [simpleScaledLeaves]);
+  const simpleSelectedLeaf = useMemo(() => simpleScaledLeaves.find((n) => n.key === simpleSelectedKey) || null, [simpleScaledLeaves, simpleSelectedKey]);
+
+  // 선택한 원료만 '기준량+초과투입량'으로, 나머지는 전부 기준량대로 투입 완료한 것으로 간주한다.
+  const simpleActualsByKey = useMemo(() => {
+    if (!simpleSelectedLeaf) return null;
+    const excess = Number(simpleExcess) || 0;
+    const out = {};
+    for (const n of simpleScaledLeaves) out[n.key] = n.key === simpleSelectedKey ? simpleSelectedLeaf.baselineKg + excess : n.baselineKg;
+    return out;
+  }, [simpleScaledLeaves, simpleSelectedKey, simpleSelectedLeaf, simpleExcess]);
+
+  const simpleCalc = useMemo(() => {
+    if (!recipeDetail || !(simpleRawTotalKg > 0)) return null;
+    if (simpleScale === null) return { error: '기준 혼합량을 0보다 큰 값으로 입력하세요.' };
+    const unconvertible = simpleScaledLeaves.filter((n) => n.unconvertible || n.baselineKg == null);
+    if (unconvertible.length > 0) return { error: `질량 단위(g/kg 등)로 환산할 수 없는 항목이 있어 계산할 수 없습니다: ${unconvertible.map((n) => n.name).join(', ')}` };
+    if (!simpleSelectedKey || simpleExcess === '' || simpleExcess === null) return null; // 선택/입력 전 - 안내만 하고 에러로 띄우지 않는다
+    const excessNum = Number(simpleExcess);
+    if (!Number.isFinite(excessNum) || excessNum < 0) return { error: "'기준보다 더 넣은 양'을 0 이상의 숫자로 입력하세요." };
+    return computeMisdoseCorrection(simpleScaledLeaves, simpleActualsByKey);
+  }, [recipeDetail, simpleRawTotalKg, simpleScale, simpleScaledLeaves, simpleSelectedKey, simpleExcess, simpleActualsByKey]);
+
+  function resetSimple() {
+    setSimpleSelectedKey('');
+    setSimpleExcess('');
+    setSimpleBaseTotalInput('');
+    setSimpleCopyNote('');
+  }
+  async function copySimple() {
+    if (!simpleCalc || simpleCalc.error) return;
+    const lines = simpleCalc.rows.map((r) => `${pathLabel(r)}: ${r.additionalKg > 1e-6 ? formatKgAuto(r.additionalKg) : '추가 없음'}`);
+    try { await navigator.clipboard.writeText(lines.join('\n')); setSimpleCopyNote('복사되었습니다.'); }
+    catch { setSimpleCopyNote('복사에 실패했습니다. 브라우저 권한을 확인하세요.'); }
   }
 
   // 2단계: 오투입 보정 대상 leaf 전체(전체 레시피 기준, 범위 필터는 아래에서 따로 적용).
@@ -329,7 +407,7 @@ export default function BlendCorrection() {
     <div>
       <div className="page-header no-print">
         <h1>세부배합비 보정 계산</h1>
-        <p>저장된 레시피를 불러와 목표 총투입량에 맞게 환산하거나, 이미 투입한(또는 일부 투입한) 원료의 실제 투입량을 입력해 나머지 원료의 추가 투입량을 계산합니다. 원본 레시피는 바뀌지 않습니다.</p>
+        <p>레시피를 고르고, 잘못 넣은 원료와 초과 투입량만 입력하면 나머지 원료의 추가 투입량을 바로 보여줍니다. 원본 레시피는 바뀌지 않습니다.</p>
       </div>
 
       <div className="card no-print">
@@ -347,7 +425,90 @@ export default function BlendCorrection() {
 
       {recipeDetail && !loadingRecipe && (
         <>
-          <div className="card no-print">
+          {!(simpleRawTotalKg > 0) && (
+            <div className="card no-print">
+              <p className="error-text">이 레시피는 기준 혼합량을 확인할 수 없습니다(저장된 투입량·하위 구성이 없거나 0입니다). 레시피를 확인하거나 아래 [상세 기능]을 열어 직접 계산하세요.</p>
+            </div>
+          )}
+
+          {simpleRawTotalKg > 0 && (
+            <>
+              <div className="card no-print">
+                <div className="field">
+                  <label htmlFor="bc-simple-total">기준 혼합량 (kg)</label>
+                  <input
+                    id="bc-simple-total" type="number" step="any" value={simpleBaseTotalInput}
+                    onChange={(e) => setSimpleBaseTotalInput(e.target.value)}
+                    placeholder={String(Math.round(simpleRawTotalKg * 10000) / 10000)}
+                  />
+                </div>
+                <p className="hint-text" style={{ marginTop: -4 }}>레시피의 하위 구성(실제 혼합 배합) 기준으로 자동 계산한 값입니다. 실제 혼합량과 다르면 직접 수정하세요.</p>
+                {simpleScale === null && <p className="error-text" style={{ marginTop: 0 }}>기준 혼합량을 0보다 큰 값으로 입력하세요.</p>}
+              </div>
+
+              <div className="card no-print">
+                <div className="field">
+                  <label htmlFor="bc-simple-material">잘못 넣은 원료</label>
+                  <select id="bc-simple-material" value={simpleSelectedKey} onChange={(e) => { setSimpleSelectedKey(e.target.value); setSimpleExcess(''); }}>
+                    <option value="">선택</option>
+                    {simpleScaledLeaves.map((n) => <option key={n.key} value={n.key} disabled={n.unconvertible}>{pathLabel(n)}</option>)}
+                  </select>
+                </div>
+              </div>
+
+              {simpleSelectedKey && (
+                <div className="card no-print">
+                  <div className="field">
+                    <label htmlFor="bc-simple-excess">기준보다 더 넣은 양 (kg)</label>
+                    <input id="bc-simple-excess" type="number" step="any" value={simpleExcess} onChange={(e) => setSimpleExcess(e.target.value)} />
+                  </div>
+                  <p className="hint-text" style={{ marginTop: -4 }}>실제 총투입량이 아니라 추가로 잘못 넣은 양입니다. 예: 400g → 0.4kg. 나머지 원료는 이미 기준량대로 투입한 상태로 계산합니다.</p>
+                </div>
+              )}
+
+              {simpleCalc?.error && <div className="card no-print"><p className="error-text">{simpleCalc.error}</p></div>}
+
+              {simpleCalc && !simpleCalc.error && (
+                <>
+                  <div className="card no-print">
+                    <div className="section-title" style={{ marginTop: 0 }}>추가로 넣을 원료</div>
+                    <table>
+                      <thead><tr><th>원료명</th><th>추가로 넣을 양(kg)</th></tr></thead>
+                      <tbody>
+                        {simpleCalc.rows.map((r) => (
+                          <tr key={r.key}><td>{pathLabel(r)}</td><td style={{ fontWeight: r.additionalKg > 1e-6 ? 700 : 400 }}>{r.additionalKg > 1e-6 ? formatKgAuto(r.additionalKg) : '추가 없음'}</td></tr>
+                        ))}
+                      </tbody>
+                    </table>
+                    <p className="hint-text">위 원료를 추가하면 원래 배합비로 맞춰집니다. 보정 후 총량 {formatKgAuto(simpleCalc.correctedTotalKg)} (줄이는 계산이 아니라 더하는 계산입니다)</p>
+                    <div style={{ display: 'flex', gap: 8, marginTop: 10, flexWrap: 'wrap', alignItems: 'center' }}>
+                      <button type="button" className="btn-ghost" onClick={copySimple}>복사</button>
+                      <button type="button" className="btn-ghost" onClick={() => window.print()}>인쇄</button>
+                      <button type="button" className="btn-ghost" onClick={resetSimple}>초기화</button>
+                      {simpleCopyNote && <span className="hint-text" style={{ margin: 0 }}>{simpleCopyNote}</span>}
+                    </div>
+                  </div>
+                  <div className="print-only">
+                    <h2>추가로 넣을 원료 - {recipeDetail.name}</h2>
+                    <p>
+                      기준 혼합량 {formatKgAuto(simpleBaselineTotalKg)} · 잘못 넣은 원료: {simpleSelectedLeaf ? pathLabel(simpleSelectedLeaf) : '-'} · 생성일시 {new Date().toLocaleString('ko-KR')} · 대외비
+                    </p>
+                    <table>
+                      <thead><tr><th>원료명</th><th>추가로 넣을 양(kg)</th></tr></thead>
+                      <tbody>
+                        {simpleCalc.rows.map((r) => <tr key={r.key}><td>{pathLabel(r)}</td><td>{r.additionalKg > 1e-6 ? formatKgAuto(r.additionalKg) : '추가 없음'}</td></tr>)}
+                      </tbody>
+                    </table>
+                    <p>위 원료를 추가하면 원래 배합비로 맞춰집니다. 보정 후 총량 {formatKgAuto(simpleCalc.correctedTotalKg)}</p>
+                  </div>
+                </>
+              )}
+            </>
+          )}
+
+          <details className="field-details no-print" style={{ marginTop: 18 }}>
+            <summary>상세 기능 (실제량 전체 입력·다중 오투입·MDI 포함 계산·기록 저장)</summary>
+          <div className="card">
             <div className="field">
               <label htmlFor="bc-target">목표 총투입량 (kg, 선택)</label>
               <input
@@ -601,6 +762,7 @@ export default function BlendCorrection() {
               {saving ? '저장 중…' : '계산 결과 저장'}
             </button>
           </div>
+          </details>
         </>
       )}
 
