@@ -155,3 +155,69 @@ export function scaleReference(ref, targetKg) {
   return { polKg: roundedPol, mdiKg: round(roundedTarget - roundedPol) };
 }
 
+// [세부배합비 보정 계산] 전용 - 레시피의 원료별(하위 항목이 아니라 상위 투입 원료 기준) 기준량·실제량·추가량을
+// 계산한다. 반올림은 결과를 만든 뒤 호출부(화면 표시)에서만 한다 - 여기서는 끝까지 원래 수치로 계산한다.
+//
+// materials: [{ material_id, name, amount, unit, role }] (기준 배합, 활성 행만).
+// targetTotalKg: 목표 총투입량(kg, 선택) - 없으면 기준 배합 그대로(배율 1)에서 시작한다.
+// actualsByKey: { [키]: 실제 투입량(kg) } - keyOf(m)으로 만든 키. 입력된 원료만 들어있다.
+// keyOf: 원료 한 행을 고유 키로 바꾸는 함수(기본은 material_id, 없으면 이름).
+//
+// 보정 원리: 이미 투입한 원료는 덜어낼 수 없으므로, '그 원료/기준 비율'이 가장 큰(가장 많이 오투입된) 값을
+// 새 배합 배율(k)로 쓴다. 목표 총투입량도 같이 입력했는데 오투입 때문에 k가 그보다 커지면, 추가 투입만으로는
+// 원래 목표 총량을 맞출 수 없다는 뜻이라 warning으로 알린다(배율은 오투입 쪽을 우선해 실제로 계산 가능한 값으로 둠).
+export function computeBlendCorrection(materials, { targetTotalKg, actualsByKey, keyOf } = {}) {
+  const keyFn = keyOf || ((m) => (m.material_id != null && m.material_id !== '' ? `id:${m.material_id}` : `name:${m.name}`));
+  const rows = (materials || []).filter(
+    (m) => m.name?.trim() && m.amount !== '' && m.amount !== null && m.amount !== undefined && !Number.isNaN(Number(m.amount))
+  );
+  if (rows.length === 0) return { error: '원료가 없습니다. 레시피를 선택하세요.' };
+
+  const entries = rows.map((m) => ({ m, key: keyFn(m), kg: toKg(m.amount, m.unit) }));
+  const unconvertible = entries.filter((e) => e.kg == null);
+  if (unconvertible.length > 0) {
+    return { error: `질량 단위(g/kg 등)로 환산할 수 없는 원료가 있어 계산하지 못했습니다: ${unconvertible.map((e) => e.m.name).join(', ')}` };
+  }
+  const baselineTotalKg = entries.reduce((s, e) => s + e.kg, 0);
+  if (!(baselineTotalKg > 0)) return { error: '기준 총 중량이 0이어서 계산할 수 없습니다.' };
+
+  let kTarget = null;
+  if (targetTotalKg !== '' && targetTotalKg != null) {
+    const t = Number(targetTotalKg);
+    if (!Number.isFinite(t) || t <= 0) return { error: '목표 총투입량을 올바르게 입력하세요(0보다 큰 값).' };
+    kTarget = t / baselineTotalKg;
+  }
+
+  let kMisdose = null;
+  const actuals = actualsByKey || {};
+  for (const e of entries) {
+    const raw = actuals[e.key];
+    if (raw === '' || raw === null || raw === undefined) continue;
+    const a = Number(raw);
+    if (!Number.isFinite(a) || a < 0) return { error: `${e.m.name}의 실제 투입량을 올바르게 입력하세요(0 이상).` };
+    if (e.kg <= 0) continue; // 기준량이 0인 원료는 비율을 정할 수 없어 배율 산정에는 쓰지 않는다
+    const ratio = a / e.kg;
+    if (kMisdose == null || ratio > kMisdose) kMisdose = ratio;
+  }
+
+  let k = kTarget ?? kMisdose ?? 1;
+  let warning = null;
+  if (kTarget != null && kMisdose != null && kMisdose > kTarget + 1e-9) {
+    k = kMisdose;
+    warning = `오투입된 원료 때문에 목표 총투입량(${round(Number(targetTotalKg))}kg)보다 총량이 늘어납니다. 추가 투입만으로는 처음 목표한 총량을 맞출 수 없어, 늘어난 총량(약 ${round(baselineTotalKg * k)}kg) 기준으로 계산했습니다.`;
+  }
+
+  const resultRows = entries.map((e) => {
+    const targetKg = e.kg * k;
+    const raw = actuals[e.key];
+    const actualKg = raw === '' || raw === null || raw === undefined ? null : Number(raw);
+    const additionalKg = Math.max(0, targetKg - (actualKg ?? 0));
+    return {
+      key: e.key, material_id: e.m.material_id ?? null, name: e.m.name, role: e.m.role || null,
+      baselineKg: e.kg, targetKg, actualKg, additionalKg,
+    };
+  });
+
+  return { k, warning, baselineTotalKg, targetTotalKg: baselineTotalKg * k, rows: resultRows };
+}
+

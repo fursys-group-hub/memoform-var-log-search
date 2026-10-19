@@ -2,6 +2,7 @@ import { Navigate, NavLink, Route, Routes, useLocation, useNavigate } from 'reac
 import Recipes from './pages/Recipes.jsx';
 import BlendCalculator from './pages/BlendCalculator.jsx';
 import BlendBoard from './pages/BlendBoard.jsx';
+import BlendCorrection from './pages/BlendCorrection.jsx';
 import Production from './pages/Production.jsx';
 import Quality from './pages/Quality.jsx';
 import SearchDefects from './pages/SearchDefects.jsx';
@@ -14,10 +15,11 @@ import ConfirmDialog from './components/ConfirmDialog.jsx';
 import { DirtyGuardProvider, useDirtyGuard } from './lib/dirtyGuard.jsx';
 
 // 전체 메뉴 순서(사이드바/모바일 하단탭/더보기 모두 이 순서를 기준으로 한다):
-// 배합표 → 블럭 배합 계산 → 생산기록 → 품질검사 → 유사검색·불량대응 → 발포기록 비교 → 레시피 → 설정
+// 배합표 → 블럭 배합 계산 → 세부배합비 보정 계산 → 생산기록 → 품질검사 → 유사검색·불량대응 → 발포기록 비교 → 레시피 → 설정
 const SIDEBAR_NAV = [
   { to: '/', label: '배합표', end: true },
   { to: '/blend-calc', label: '블럭 배합 계산' },
+  { to: '/blend-correction', label: '세부배합비 보정 계산' },
   { to: '/production', label: '생산기록' },
   { to: '/quality', label: '품질검사' },
   { to: '/search', label: '유사검색·불량대응' },
@@ -83,6 +85,7 @@ function Shell() {
           <Route path="/" element={<BlendBoard />} />
           <Route path="/recipes" element={<Recipes />} />
           <Route path="/blend-calc" element={<BlendCalculator />} />
+          <Route path="/blend-correction" element={<BlendCorrection />} />
           <Route path="/production" element={<Production />} />
           <Route path="/quality" element={<Quality />} />
           <Route path="/search" element={<SearchDefects />} />

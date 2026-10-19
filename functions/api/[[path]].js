@@ -10,6 +10,7 @@ import dashboardRoutes from './routes/dashboard.js';
 import defectsRoutes from './routes/defects.js';
 import blendDownloadsRoutes from './routes/blendDownloads.js';
 import blendBoardRoutes from './routes/blendBoard.js';
+import blendCorrectionsRoutes from './routes/blendCorrections.js';
 import weatherRoutes from './routes/weather.js';
 import authRoutes from './routes/auth.js';
 
@@ -27,6 +28,7 @@ app.route('/dashboard', dashboardRoutes);
 app.route('/defects', defectsRoutes);
 app.route('/blend-downloads', blendDownloadsRoutes);
 app.route('/blend-board', blendBoardRoutes);
+app.route('/blend-corrections', blendCorrectionsRoutes);
 app.route('/weather', weatherRoutes);
 
 export const onRequest = handle(app);

@@ -51,6 +51,16 @@ export function formatKg(n) {
   return `${round(num)} kg`;
 }
 
+// [세부배합비 보정 계산] 전용 표시 - 1kg 미만이면 g(소수 1자리)로, 그 이상이면 kg(소수 4자리)로 자동 전환해
+// 보여준다(계산은 항상 kg 그대로 두고 표시만 바꾼다). null/빈값은 '-'로 표시한다.
+export function formatKgAuto(kg) {
+  if (kg === null || kg === undefined || kg === '') return '-';
+  const num = Number(kg);
+  if (!Number.isFinite(num)) return '-';
+  if (Math.abs(num) < 1) return `${Math.round(num * 1000 * 10) / 10} g`;
+  return `${round(num)} kg`;
+}
+
 // amount/unit 한 행을 보여줄 때 - kg(또는 단위 없음)이면 formatKg, 질량이 아닌 단위는 그대로 보여준다.
 export function formatAmount(amount, unit) {
   if (amount === '' || amount === null || amount === undefined) return '';

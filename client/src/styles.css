@@ -356,6 +356,12 @@ tr:hover td { background: #fafaff; }
 /* 배합표 전용 출력 - 화면용 크기 규칙과 분리된 A4 세로·여백 약 10mm·1페이지 목표. 메뉴·버튼·설명·등록 이력
    등은 제외하고 배합표(제목·P/M 설명·사이즈별 P·M·합계)만 찍는다. 브라우저가 강제하는 용지 크기·배율·
    머리글/바닥글(URL·페이지 번호 등)은 이 CSS로 제어할 수 없다. */
+/* [세부배합비 보정 계산]의 '추가 투입량만 인쇄' 전용 - 화면에서는 숨겨 두고 인쇄할 때만 보여준다. */
+.print-only { display: none; }
+@media print {
+  .print-only { display: block !important; }
+}
+
 @media print {
   @page { size: A4 portrait; margin: 10mm; }
   .no-print, .sidebar, .bottom-nav, .toolbar { display: none !important; }
