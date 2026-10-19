@@ -2,7 +2,7 @@ import { Fragment, useEffect, useMemo, useState } from 'react';
 import { api } from '../api/client.js';
 import { computeBlendCorrection, computeMisdoseCorrection } from '../lib/blend.js';
 import { scaleComponents } from '../lib/bom.js';
-import { formatKgAuto, fixedWeightUnit, groupOf } from '../lib/units.js';
+import { formatKgAuto, fixedWeightUnit, groupOf, validateAmount } from '../lib/units.js';
 import { MDI_ROLES } from '../lib/foam.js';
 import { loadLastWorker, saveLastWorker } from '../lib/lastWorker.js';
 import ResponsiveTable from '../components/ResponsiveTable.jsx';
@@ -244,8 +244,10 @@ export default function BlendCorrection() {
     const unconvertible = simpleScaledLeaves.filter((n) => n.unconvertible || n.baselineKg == null);
     if (unconvertible.length > 0) return { error: `질량 단위(g/kg 등)로 환산할 수 없는 항목이 있어 계산할 수 없습니다: ${unconvertible.map((n) => n.name).join(', ')}` };
     if (!simpleSelectedKey || simpleExcess === '' || simpleExcess === null) return null; // 선택/입력 전 - 안내만 하고 에러로 띄우지 않는다
-    const excessNum = Number(simpleExcess);
-    if (!Number.isFinite(excessNum) || excessNum < 0) return { error: "'기준보다 더 넣은 양'을 0 이상의 숫자로 입력하세요." };
+    // '기준보다 더 넣은 양'은 사용자가 직접 입력하는 값이므로 0.0001kg 정밀도 검증을 그대로 유지한다.
+    // (기준량 자체는 하위 구성 환산 등 자동 계산값이라 반올림 없이 그대로 쓰고, 여기서 따로 검사하지 않는다)
+    const excessErr = validateAmount(simpleExcess);
+    if (excessErr) return { error: excessErr };
     return computeMisdoseCorrection(simpleScaledLeaves, simpleActualsByKey);
   }, [recipeDetail, simpleRawTotalKg, simpleScale, simpleScaledLeaves, simpleSelectedKey, simpleExcess, simpleActualsByKey]);
 
@@ -304,8 +306,15 @@ export default function BlendCorrection() {
     if (unconvertible.length > 0) {
       return { error: `질량 단위(g/kg 등)로 환산할 수 없는 항목이 있어 계산할 수 없습니다: ${unconvertible.map((n) => n.name).join(', ')}` };
     }
+    // 사용자가 직접 입력한 실제 투입량만 0.0001kg 정밀도를 검사한다('나머지는 기준량대로' 등 자동 계산값은 그대로 둔다).
+    for (const n of scopedLeaves) {
+      const raw = misdoseActuals[n.key];
+      if (raw === undefined || raw === null || raw === '') continue;
+      const err = validateAmount(raw);
+      if (err) return { error: `${n.name}: ${err}` };
+    }
     return computeMisdoseCorrection(scopedLeaves, misdoseActualsByKey);
-  }, [scopedLeaves, misdoseActualsByKey, recipeDetail, mode]);
+  }, [scopedLeaves, misdoseActualsByKey, misdoseActuals, recipeDetail, mode]);
 
   function leavesForMaterial(materialId) {
     return misdoseLeaves.filter((n) => n.topId === materialId);
@@ -328,7 +337,8 @@ export default function BlendCorrection() {
     if (deltaStr === '' || baselineKg == null) return;
     const d = Number(deltaStr);
     if (!Number.isFinite(d)) return;
-    setMisdoseActual(key, String(baselineKg + d));
+    // 기준량 자체가 자동 환산값이라 소수점이 길 수 있어, 합산값만 0.0001kg로 맞춰 정밀도 검증을 통과하게 한다.
+    setMisdoseActual(key, String(Math.round((baselineKg + d) * 10000) / 10000));
   }
   function resetMisdoseInputs() {
     setMisdoseActuals({});

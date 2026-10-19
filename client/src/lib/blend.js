@@ -252,7 +252,6 @@ export function computeMisdoseCorrection(nodes, actualsByKey) {
   for (const n of list) {
     const a = Number(actuals[n.key]);
     if (!Number.isFinite(a) || a < 0) return { error: `${n.name}의 실제 투입량을 올바르게 입력하세요(0 이상).` };
-    if (Math.abs(a - round(a)) > 1e-9) return { error: `${n.name}의 실제 투입량은 0.0001kg 단위로 입력하세요.` };
     if (!(n.baselineKg > 0) && a > 0) {
       return { error: `${n.name}은 이번 작업의 기준 투입량이 0이어서 비례식으로 보정할 수 없습니다. 레시피/하위 구성을 확인하세요.` };
     }
