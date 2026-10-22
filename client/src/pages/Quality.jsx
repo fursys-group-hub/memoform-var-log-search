@@ -10,10 +10,13 @@ import { todayLocal } from '../lib/date.js';
 import { toKstDateString, kstDaysAgoDateString } from '../lib/kstDate.js';
 import { qualityStatusLabel, qualityStatusClass } from '../lib/qualityStatus.js';
 import { computeProposedVerdict, ISSUE_CHECK_STATES, splitIssueValue, joinIssueValue, isLegacyIssueText } from '../lib/qualityVerdict.js';
+import { useIsMobile } from '../lib/useIsMobile.js';
 
 export default function Quality() {
   const navigate = useNavigate();
   const guard = useDirtyGuard();
+  const isMobile = useIsMobile();
+  const [pickerOpen, setPickerOpen] = useState(() => !isMobile);
   const [searchParams, setSearchParams] = useSearchParams();
   const productionId = searchParams.get('production_id') || '';
   const [records, setRecords] = useState([]);
@@ -121,6 +124,9 @@ export default function Quality() {
     guard.setDirty(isDirty(initialRef.current, { values, header }));
   }, [values, header]);
   useEffect(() => () => guard.setDirty(false), []); // 화면을 떠나면 해제
+  // 모바일에서 생산기록을 고르고 나면 검사 입력이 먼저 보이도록 선택 영역을 접는다(PC는 항상 그대로 펼쳐둔다).
+  // 사용자가 직접 펼친 뒤에는(요약을 다시 탭) 다른 입력으로 리렌더돼도 되돌리지 않는다.
+  useEffect(() => { if (isMobile && productionId) setPickerOpen(false); }, [productionId, isMobile]);
 
   const currentRecord = records.find((r) => String(r.id) === String(productionId));
   const productType = currentRecord?.product_type || '';
@@ -394,7 +400,10 @@ export default function Quality() {
       {error && <div className="error-text">{error}</div>}
       {saved && !error && <p className="hint-text" style={{ color: 'var(--ok)' }}>저장되었습니다.</p>}
 
-      <div className="card">
+      <details className="card detail-section" open={pickerOpen} onToggle={(e) => setPickerOpen(e.target.open)}>
+        <summary className="section-title detail-summary" style={{ marginTop: 0 }}>
+          검사 대상 선택{currentRecord && ` - ${currentRecord.production_date} · 시편 ${currentRecord.specimen_no || currentRecord.lot || '-'}`}
+        </summary>
         <div className="grid grid-3" style={{ marginBottom: 4 }}>
           <select value={pickerFilter.product_type} onChange={(e) => setPickerFilter((f) => ({ ...f, product_type: e.target.value }))}>
             <option value="">제품 전체</option>
@@ -443,7 +452,7 @@ export default function Quality() {
             emptyText={showCompleted ? '최근 7일간 등록된 발포기록이 없습니다.' : '검사 대기 중인 발포기록이 없습니다.'}
           />
         )}
-      </div>
+      </details>
 
       {productionId && loading && (
         <div className="card"><p className="empty">불러오는 중…</p></div>
@@ -493,13 +502,17 @@ export default function Quality() {
             <button className="btn-primary" onClick={() => save(false)} disabled={saving}>{saving ? '저장 중…' : '저장'}</button>
             <button className="btn-ghost" onClick={() => save(true)} disabled={saving}>저장 후 다음 기록 작성</button>
             {returnTo && <button className="btn-ghost" onClick={requestLeave} disabled={saving}>취소</button>}
-            {hasAnyResult && <button className="btn-danger" onClick={() => setConfirmDeleteAll(true)} disabled={saving}>검사결과 전체 삭제</button>}
-            {hasFail && (
-              <button className="btn-danger" onClick={() => navigate(`/search?tab=defects&production_id=${productionId}&prefill=1`)}>
-                불량 대응 기록 작성
-              </button>
-            )}
           </div>
+          {(hasAnyResult || hasFail) && (
+            <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap', marginTop: 10 }}>
+              {hasFail && (
+                <button className="btn-danger" onClick={() => navigate(`/search?tab=defects&production_id=${productionId}&prefill=1`)}>
+                  불량 대응 기록 작성
+                </button>
+              )}
+              {hasAnyResult && <button className="btn-danger" onClick={() => setConfirmDeleteAll(true)} disabled={saving}>검사결과 전체 삭제</button>}
+            </div>
+          )}
         </div>
       )}
 

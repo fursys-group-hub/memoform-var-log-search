@@ -28,6 +28,7 @@ export default function BlendBoard() {
   const [error, setError] = useState('');
   const [slots, setSlots] = useState([]); // [{product_key, season, registration}]
   const [selected, setSelected] = useState(null); // { product_key, season }
+  const [mobilePick, setMobilePick] = useState({ product_key: '', season: '' }); // 모바일 전용 빠른 선택(아래 표의 칸 클릭과 동일하게 동작)
   const [history, setHistory] = useState([]);
   const [historyLoading, setHistoryLoading] = useState(false);
   const [revertingId, setRevertingId] = useState(null);
@@ -185,6 +186,35 @@ export default function BlendBoard() {
       {loading ? (
         <p className="empty no-print">불러오는 중…</p>
       ) : (
+        <>
+        {/* 작은 화면에서 5x2 표 전체를 훑어 칸을 찾는 대신, 제품·계절을 골라 바로 그 배합 상세(아래 표의
+            칸을 누른 것과 똑같은 결과)를 열 수 있게 한다. PC는 표가 이미 한 화면에 들어와 필요 없다. */}
+        <div className="card no-print mobile-only">
+          <div className="section-title" style={{ marginTop: 0 }}>제품·계절로 바로 보기</div>
+          <div className="grid grid-2">
+            <div className="field">
+              <label htmlFor="bb-mobile-product">제품</label>
+              <select id="bb-mobile-product" value={mobilePick.product_key} onChange={(e) => setMobilePick((p) => ({ ...p, product_key: e.target.value }))}>
+                <option value="">선택</option>
+                {BOARD_PRODUCTS.map((p) => <option key={p} value={p}>{p}</option>)}
+              </select>
+            </div>
+            <div className="field">
+              <label htmlFor="bb-mobile-season">계절</label>
+              <select id="bb-mobile-season" value={mobilePick.season} onChange={(e) => setMobilePick((p) => ({ ...p, season: e.target.value }))}>
+                <option value="">선택</option>
+                {BOARD_SEASONS.map((s) => <option key={s} value={s}>{s}</option>)}
+              </select>
+            </div>
+          </div>
+          <button
+            type="button" className="btn-primary"
+            disabled={!mobilePick.product_key || !mobilePick.season}
+            onClick={() => openDetail(mobilePick.product_key, mobilePick.season)}
+          >
+            배합 보기
+          </button>
+        </div>
         <div className="card blend-board-card">
           <table className="blend-board-table">
             <thead>
@@ -236,6 +266,7 @@ export default function BlendBoard() {
             </tbody>
           </table>
         </div>
+        </>
       )}
 
       {selected && (

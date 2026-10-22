@@ -15,6 +15,7 @@ import { markSearchInactive } from '../lib/searchContext.js';
 import { loadLastWorker, saveLastWorker } from '../lib/lastWorker.js';
 import { RecordDetailView } from './RecordDetail.jsx';
 import { diffMaterials, diffVariables, subComponentsChanged, changedComponentKeys, materialChangeKey, hasBaseline } from '../lib/baselineDiff.js';
+import { useIsMobile } from '../lib/useIsMobile.js';
 
 // 원료 합계로 일관되게 계산하는 변수(Polyol/MDI/액비) - 기본은 역할 지정 원료 합계를 그대로 쓰고,
 // 직접 입력은 '예외 수정'에서만 허용한다(중복 입력으로 생기는 불일치를 막기 위함. 검색·배합계산도 이 값을 그대로 쓴다).
@@ -54,6 +55,8 @@ export default function Production() {
   const navigate = useNavigate();
   const location = useLocation();
   const [searchParams, setSearchParams] = useSearchParams();
+  const isMobile = useIsMobile();
+  const [weatherOpen, setWeatherOpen] = useState(() => !isMobile); // 날씨·참고정보 - 모바일은 기본 접기, PC는 항상 펼침
   const [records, setRecords] = useState([]);
   const [recipes, setRecipes] = useState([]);
   const [materials, setMaterials] = useState([]);
@@ -1262,7 +1265,9 @@ export default function Production() {
               </div>
             )}
 
-            <div className="section-title">외부 날씨 참고값</div>
+            <details className="detail-section" open={weatherOpen} onToggle={(e) => setWeatherOpen(e.target.open)}>
+            <summary className="section-title detail-summary" style={{ marginTop: 0 }}>날씨·참고정보</summary>
+            <div className="section-title" style={{ marginTop: 0 }}>외부 날씨 참고값</div>
             <p className="hint-text" style={{ marginTop: -4 }}>
               설정된 장소·발포 날짜·시각 기준으로 외부에서 자동 조회한 참고값입니다. 현장 실측값이 아니며, 공급자가 제공하는 시간 단위(1시간 간격)로 가장 가까운 자료를 보여줄 뿐 발포 시각과 정확히 일치한다고 볼 수 없습니다.
             </p>
@@ -1317,6 +1322,7 @@ export default function Production() {
                 <button type="button" className="btn-ghost" style={{ marginLeft: 8, padding: '2px 8px', fontSize: 12 }} onClick={() => setConfirmWeatherReapply(true)}>날씨값 다시 적용</button>
               </p>
             )}
+            </details>
 
             <div className="section-title">생산조건</div>
             <div className="grid grid-2">

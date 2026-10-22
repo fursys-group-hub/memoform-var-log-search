@@ -150,6 +150,7 @@ tr:hover td { background: #fafaff; }
 
 .desktop-table { display: block; }
 .mobile-cards { display: none; }
+.mobile-only { display: none; } /* 모바일(860px 이하)에서만 보이는 보조 UI - PC 화면 구성은 그대로 둔다 */
 
 .mobile-card { border: 1px solid var(--border); border-radius: 10px; padding: 12px; margin-bottom: 10px; }
 .mobile-card .row { display: flex; justify-content: space-between; font-size: 13px; padding: 3px 0; }
@@ -280,6 +281,10 @@ tr:hover td { background: #fafaff; }
   .grid-3, .grid-2 { grid-template-columns: 1fr; }
   .desktop-table { display: none; }
   .mobile-cards { display: block; }
+  .mobile-only { display: block; }
+
+  /* 접기(<details>) 요약 줄도 터치 영역 44px 이상을 보장한다. */
+  .detail-section > summary, .compare-section > summary { min-height: 44px; display: flex; align-items: center; }
 
   .bottom-nav {
     display: flex; position: fixed; left: 0; right: 0; bottom: 0; z-index: 30;
