@@ -139,6 +139,45 @@ export default function BlendCalculator() {
   // K/KK는 공통 기준 총량을 덮어쓰지 않고, K 보정·KK 보정 결과를 따로 보관한다(둘 다 없으면 보정 없음 = 공통 K/KK 한 행).
   const [kkCorrections, setKkCorrections] = useState({ K: null, KK: null });
 
+  // 계산 이력으로 새 계산 시작 - 당시 기준(레시피/시험발포)·사이즈별 목표 총량을 그대로 입력값으로 채운다.
+  // 레시피·원료·하위 구성·액비는 ref_type+ref_id를 그대로 선택하는 것만으로 아래 기존 로직이 항상 그 기준을
+  // 다시 조회해 현재 값으로 채우므로(스냅샷이 아니라 실시간 조회), 여기서 따로 복원할 필요가 없다.
+  // 원본 이력(logRows의 그 행)은 전혀 수정하지 않고, [계산 확정]을 눌러야만 새 이력으로 저장된다(여기서는 저장 안 함).
+  const [pendingHistoryLoad, setPendingHistoryLoad] = useState(null); // 덮어쓰기 확인 대기 중인 이력 행
+
+  function hasUnsavedWork() {
+    return !!selectedId || Object.values(targets).some((v) => String(v).trim() !== '');
+  }
+
+  function loadFromHistory(row) {
+    if (hasUnsavedWork()) { setPendingHistoryLoad(row); return; }
+    applyHistoryLoad(row);
+  }
+
+  function applyHistoryLoad(row) {
+    // 레시피의 '등록된 기본값 자동 적용' 로직이 이 불러오기 직후 끼어들어 확인창을 또 띄우지 않도록,
+    // 이 레시피는 이미 처리한 것으로 표시해 둔다(요청에 "별도 불러오기 확인 단계는 추가하지 않는다"고 명시됨).
+    lastAppliedRecipeIdRef.current = String(row.ref_id);
+    setRefType(row.ref_type);
+    setSelectedId(String(row.ref_id));
+    const sizes = row.sizes || {};
+    setTargets({
+      S: sizes.S != null ? String(sizes.S) : '',
+      SS: sizes.SS != null ? String(sizes.SS) : '',
+      Q: sizes.Q != null ? String(sizes.Q) : '',
+      K_KK: sizes.K_KK != null ? String(sizes.K_KK) : '',
+    });
+    // 높이 보정은 이력에 입력값으로 남아있지 않으므로(결과에만 반영됨) 새로 시작한다 - 임의로 값을 채우지 않는다.
+    setCorrectionBase({});
+    setCorrectionMeta({});
+    setKkCorrections({ K: null, KK: null });
+    clearConfirmation();
+    setError('');
+    setDownloadNote('');
+    setPendingHistoryLoad(null);
+    window.scrollTo({ top: 0, behavior: 'smooth' });
+  }
+
   function loadLog() {
     setLogLoading(true);
     const params = new URLSearchParams();
@@ -770,6 +809,16 @@ export default function BlendCalculator() {
         onDiscard={applyPendingRecipeDefaults}
       />
 
+      <ConfirmDialog
+        open={!!pendingHistoryLoad}
+        title="작성 중인 내용이 있습니다"
+        message="지금 입력한 내용이 사라지고 선택한 이력의 값으로 바뀝니다. 계속할까요?"
+        continueLabel="취소"
+        discardLabel="이 이력으로 불러오기"
+        onContinue={() => setPendingHistoryLoad(null)}
+        onDiscard={() => applyHistoryLoad(pendingHistoryLoad)}
+      />
+
       {postConfirmStep === 'download' && (
         <div className="modal-backdrop" style={{ zIndex: 60 }}>
           <div className="modal" style={{ maxWidth: 420 }}>
@@ -923,6 +972,7 @@ export default function BlendCalculator() {
                       </td>
                       <td>
                         <div style={{ display: 'flex', gap: 4, flexWrap: 'wrap' }}>
+                          <button className="btn-ghost" onClick={() => loadFromHistory(row)}>이 조건으로 새 계산</button>
                           <button className="btn-ghost" onClick={() => downloadFromLogRow(row)}>PNG 다운로드</button>
                           <button className="btn-ghost" onClick={() => openRegisterForLogRow(row)} disabled={(row.results || []).every((r) => r.polKg == null)}>메인 배합판에 등록</button>
                           <button className="btn-danger" onClick={() => { setConfirmDeleteCalc(row); setDeleteCalcReason(''); }}>삭제</button>
@@ -947,6 +997,7 @@ export default function BlendCalculator() {
                     </div>
                   ))}
                   <div className="mat-card-actions">
+                    <button className="btn-ghost" onClick={() => loadFromHistory(row)}>이 조건으로 새 계산</button>
                     <button className="btn-ghost" onClick={() => downloadFromLogRow(row)}>PNG 다운로드</button>
                     <button className="btn-ghost" onClick={() => openRegisterForLogRow(row)} disabled={(row.results || []).every((r) => r.polKg == null)}>메인 배합판에 등록</button>
                     <button className="btn-danger" onClick={() => { setConfirmDeleteCalc(row); setDeleteCalcReason(''); }}>삭제</button>

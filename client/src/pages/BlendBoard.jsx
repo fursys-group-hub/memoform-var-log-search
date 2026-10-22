@@ -7,6 +7,7 @@ import { formatKstDisplay } from '../lib/kstDate.js';
 import { referenceTotals, scaleReference } from '../lib/blend.js';
 import { validateWeightAmount } from '../../../shared/validation.js';
 import { useIsMobile } from '../lib/useIsMobile.js';
+import { loadLastBlendBoardPick, saveLastBlendBoardPick } from '../lib/lastBlendBoardPick.js';
 
 // 메인 배합판은 읽기 전용이다 - 숫자를 여기서 직접 고치지 않는다. 값을 바꾸려면
 // [블럭 배합 계산]에서 계산을 확정한 뒤 이 화면(또는 상세 화면)에서 등록해야 한다.
@@ -30,7 +31,19 @@ export default function BlendBoard() {
   const [slots, setSlots] = useState([]); // [{product_key, season, registration}]
   const [selected, setSelected] = useState(null); // { product_key, season }
   const isMobile = useIsMobile();
-  const [mobilePick, setMobilePick] = useState({ product_key: '', season: '' }); // 모바일 전용 빠른 선택(아래 표의 칸 클릭과 동일하게 동작)
+  // 모바일 전용 빠른 보기 선택 - 첫 진입에는 유효한 기본값(첫 제품·계절), 이후에는 기기에 저장된 마지막 선택을 복원한다.
+  const [mobilePick, setMobilePick] = useState(() => {
+    const restored = loadLastBlendBoardPick();
+    if (restored && BOARD_PRODUCTS.includes(restored.product_key) && BOARD_SEASONS.includes(restored.season)) return restored;
+    return { product_key: BOARD_PRODUCTS[0], season: BOARD_SEASONS[0] };
+  });
+  function updateMobilePick(patch) {
+    setMobilePick((p) => {
+      const next = { ...p, ...patch };
+      saveLastBlendBoardPick(next.product_key, next.season);
+      return next;
+    });
+  }
   const [gridOpen, setGridOpen] = useState(() => !isMobile); // 전체 5x2 표 - 모바일은 기본 접기, PC는 항상 펼침
   const [history, setHistory] = useState([]);
   const [historyLoading, setHistoryLoading] = useState(false);
@@ -172,11 +185,14 @@ export default function BlendBoard() {
       <div className="blend-board-top">
         <div className="page-header" style={{ marginBottom: 6 }}>
           <h1>배합표</h1>
-          <p className="no-print">제품 × 계절별 메인 배합판입니다. 숫자는 확정·등록된 계산 저장본 그대로이며, 여기서 직접 수정할 수 없습니다. 칸에 마우스를 올리면 기준명·등록 시각을 볼 수 있고, 클릭하면 상세를 봅니다.</p>
+          {/* 모바일은 첫 화면에 표를 먼저 보여주기 위해 설명을 생략한다(PC는 그대로 둔다). */}
+          {!isMobile && (
+            <p className="no-print">제품 × 계절별 메인 배합판입니다. 숫자는 확정·등록된 계산 저장본 그대로이며, 여기서 직접 수정할 수 없습니다. 칸에 마우스를 올리면 기준명·등록 시각을 볼 수 있고, 클릭하면 상세를 봅니다.</p>
+          )}
           <p className="hint-text" style={{ margin: '2px 0 0' }}>P: 폴리올 / M: MDI · 단위 kg (표시는 소수 첫째 자리 반올림, 저장값은 그대로)</p>
         </div>
         <div className="toolbar no-print" style={{ marginBottom: 8, flexWrap: 'wrap' }}>
-          {QUICK_NAV.map((item) => (
+          {!isMobile && QUICK_NAV.map((item) => (
             <Link key={item.to} to={item.to} className={`btn-ghost${item.to === '/' ? ' active' : ''}`} style={{ textDecoration: 'none', textAlign: 'center' }}>
               {item.label}
             </Link>
@@ -190,33 +206,47 @@ export default function BlendBoard() {
         <p className="empty no-print">불러오는 중…</p>
       ) : (
         <>
-        {/* 작은 화면에서 5x2 표 전체를 훑어 칸을 찾는 대신, 제품·계절을 골라 바로 그 배합 상세(아래 표의
-            칸을 누른 것과 똑같은 결과)를 열 수 있게 한다. PC는 표가 이미 한 화면에 들어와 필요 없다. */}
+        {/* 제품·계절을 고르면 그 배합의 사이즈별 표를 버튼·팝업 없이 바로 아래에 보여준다(아래 전체 표의
+            한 칸과 같은 데이터). PC는 전체 표가 이미 한 화면에 들어와 이 카드가 필요 없다. */}
         <div className="card no-print mobile-only">
           <div className="section-title" style={{ marginTop: 0 }}>제품·계절로 바로 보기</div>
           <div className="grid grid-2">
             <div className="field">
               <label htmlFor="bb-mobile-product">제품</label>
-              <select id="bb-mobile-product" value={mobilePick.product_key} onChange={(e) => setMobilePick((p) => ({ ...p, product_key: e.target.value }))}>
-                <option value="">선택</option>
+              <select id="bb-mobile-product" value={mobilePick.product_key} onChange={(e) => updateMobilePick({ product_key: e.target.value })}>
                 {BOARD_PRODUCTS.map((p) => <option key={p} value={p}>{p}</option>)}
               </select>
             </div>
             <div className="field">
               <label htmlFor="bb-mobile-season">계절</label>
-              <select id="bb-mobile-season" value={mobilePick.season} onChange={(e) => setMobilePick((p) => ({ ...p, season: e.target.value }))}>
-                <option value="">선택</option>
+              <select id="bb-mobile-season" value={mobilePick.season} onChange={(e) => updateMobilePick({ season: e.target.value })}>
                 {BOARD_SEASONS.map((s) => <option key={s} value={s}>{s}</option>)}
               </select>
             </div>
           </div>
-          <button
-            type="button" className="btn-primary"
-            disabled={!mobilePick.product_key || !mobilePick.season}
-            onClick={() => openDetail(mobilePick.product_key, mobilePick.season)}
-          >
-            배합 보기
-          </button>
+          {(() => {
+            const mobileSlot = slotOf(mobilePick.product_key, mobilePick.season);
+            const mobileCalc = mobileSlot?.registration?.calc;
+            if (!mobileCalc) return <p className="hint-text" style={{ marginBottom: 8 }}>이 위치는 아직 등록되지 않았습니다(미등록).</p>;
+            return (
+              <div style={{ overflowX: 'auto', marginBottom: 8 }}>
+                <table>
+                  <thead><tr><th>구분</th><th>POL kg</th><th>MDI kg</th><th>합계 kg</th></tr></thead>
+                  <tbody>
+                    {(mobileCalc.results || []).map((r) => (
+                      <tr key={r.label}>
+                        <td>{r.label}</td>
+                        <td>{r.polKg != null ? formatKg(r.polKg) : '—'}</td>
+                        <td>{r.mdiKg != null ? formatKg(r.mdiKg) : '—'}</td>
+                        <td>{r.polKg != null && r.mdiKg != null ? formatKg(r.polKg + r.mdiKg) : '-'}</td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            );
+          })()}
+          <button type="button" className="btn-ghost" onClick={() => openDetail(mobilePick.product_key, mobilePick.season)}>상세·이력 보기</button>
         </div>
         <div className="card blend-board-card">
           {/* 네이티브 <details>는 접혀 있으면 인쇄해도 내용이 안 보인다(브라우저 내부 규칙이라 CSS로
