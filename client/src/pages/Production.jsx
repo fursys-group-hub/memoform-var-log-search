@@ -1063,7 +1063,13 @@ export default function Production() {
             <h2>{editing.id ? '생산기록 수정' : '생산기록 등록'}</h2>
 
             <div className="section-title">기본정보</div>
-            <div className="grid grid-2">
+            {isMobile && (
+              <p className="hint-text mobile-only" style={{ marginTop: -4 }}>
+                시편번호: {editing.specimen_no || (editing.id ? '-' : '저장 시 자동 발급')}
+                {specimenDateMismatch && <span className="error-text" style={{ display: 'inline', marginLeft: 6 }}>발포일이 시편번호 날짜와 다릅니다(번호는 바뀌지 않음)</span>}
+              </p>
+            )}
+            <div className="grid grid-2 fields-compact">
               <div className="field">
                 <label htmlFor="pd-date">발포일 <span style={{ color: 'var(--danger)' }}>*</span></label>
                 <input id="pd-date" type="date" value={editing.production_date} onChange={(e) => updateField('production_date', e.target.value)} data-invalid={!editing.production_date || undefined} />
@@ -1099,15 +1105,17 @@ export default function Production() {
                   <datalist id="pd-size-options">{recentSizes.map((s) => <option key={s} value={s} />)}</datalist>
                 </div>
               )}
-              <div className="field">
-                <label htmlFor="pd-specimen">시편번호</label>
-                <input id="pd-specimen" value={editing.specimen_no || (editing.id ? '' : '저장 시 자동 발급')} readOnly disabled style={{ color: 'var(--text-muted)' }} />
-                {specimenDateMismatch && (
-                  <div className="error-text" style={{ marginTop: 2 }}>
-                    발포일이 시편번호({editing.specimen_no})의 날짜와 다릅니다. 시편번호는 바뀌지 않습니다.
-                  </div>
-                )}
-              </div>
+              {!isMobile && (
+                <div className="field">
+                  <label htmlFor="pd-specimen">시편번호</label>
+                  <input id="pd-specimen" value={editing.specimen_no || (editing.id ? '' : '저장 시 자동 발급')} readOnly disabled style={{ color: 'var(--text-muted)' }} />
+                  {specimenDateMismatch && (
+                    <div className="error-text" style={{ marginTop: 2 }}>
+                      발포일이 시편번호({editing.specimen_no})의 날짜와 다릅니다. 시편번호는 바뀌지 않습니다.
+                    </div>
+                  )}
+                </div>
+              )}
               <div className="field">
                 <label htmlFor="pd-worker">기록자</label>
                 <input

@@ -6,6 +6,7 @@ import { formatKg } from '../lib/units.js';
 import { formatKstDisplay } from '../lib/kstDate.js';
 import { referenceTotals, scaleReference } from '../lib/blend.js';
 import { validateWeightAmount } from '../../../shared/validation.js';
+import { useIsMobile } from '../lib/useIsMobile.js';
 
 // 메인 배합판은 읽기 전용이다 - 숫자를 여기서 직접 고치지 않는다. 값을 바꾸려면
 // [블럭 배합 계산]에서 계산을 확정한 뒤 이 화면(또는 상세 화면)에서 등록해야 한다.
@@ -28,7 +29,9 @@ export default function BlendBoard() {
   const [error, setError] = useState('');
   const [slots, setSlots] = useState([]); // [{product_key, season, registration}]
   const [selected, setSelected] = useState(null); // { product_key, season }
+  const isMobile = useIsMobile();
   const [mobilePick, setMobilePick] = useState({ product_key: '', season: '' }); // 모바일 전용 빠른 선택(아래 표의 칸 클릭과 동일하게 동작)
+  const [gridOpen, setGridOpen] = useState(() => !isMobile); // 전체 5x2 표 - 모바일은 기본 접기, PC는 항상 펼침
   const [history, setHistory] = useState([]);
   const [historyLoading, setHistoryLoading] = useState(false);
   const [revertingId, setRevertingId] = useState(null);
@@ -216,6 +219,16 @@ export default function BlendBoard() {
           </button>
         </div>
         <div className="card blend-board-card">
+          {/* 네이티브 <details>는 접혀 있으면 인쇄해도 내용이 안 보인다(브라우저 내부 규칙이라 CSS로
+              못 바꿈, 직접 확인함) - 그래서 접기는 일반 토글로 만들고, 인쇄에서는 항상 보이게 한다. */}
+          <div
+            className="section-title detail-summary no-print mobile-only"
+            style={{ marginTop: 0, cursor: 'pointer', minHeight: 44, lineHeight: '44px' }}
+            onClick={() => setGridOpen((v) => !v)}
+          >
+            전체 배합표 (제품×계절) {gridOpen ? '▾' : '▸'}
+          </div>
+          <div className={gridOpen ? undefined : 'grid-collapsed-mobile'}>
           <table className="blend-board-table">
             <thead>
               <tr>
@@ -265,6 +278,7 @@ export default function BlendBoard() {
               ))}
             </tbody>
           </table>
+          </div>
         </div>
         </>
       )}

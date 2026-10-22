@@ -17,7 +17,7 @@ export const SIDEBAR_NAV = [
 // 모바일 하단탭에는 전체가 들어가지 않아 위 순서의 앞 4개만 아이콘으로 두고 나머지는 '더보기'에 그 순서대로 둔다.
 export const BOTTOM_NAV = [
   { to: '/', label: '배합표', end: true, icon: '🧪' },
-  { to: '/blend-calc', label: '계산', icon: '🧮' },
+  { to: '/blend-calc', label: '블럭 배합 계산', icon: '🧮' },
   { to: '/production', label: '생산기록', icon: '📋' },
   { to: '/quality', label: '품질검사', icon: '🔬' },
   { to: '/more', label: '더보기', icon: '⋯' },
