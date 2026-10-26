@@ -1312,12 +1312,15 @@ export default function Production() {
               <div className="field">
                 <label htmlFor="pd-outdoor-temp">현장 실내온도 (°C){editing.outdoor_temp_source === 'manual' && <span className="badge" style={{ marginLeft: 6 }}>현장 입력</span>}{editing.outdoor_temp_source === 'auto_weather' && <span className="badge" style={{ marginLeft: 6, background: '#eef5ff' }}>외부 참고값</span>}</label>
                 <div style={{ display: 'flex', gap: 6 }}>
+                  {/* type="number"는 '-' 하나만 있는 중간 입력값을 브라우저가 받아들이지 않아(빈칸으로
+                      지워버림) 부호만 먼저 누르는 조작이 안 보였다 - text+inputMode로 바꿔 그대로 보이게 한다. */}
                   <input
-                    id="pd-outdoor-temp" type="number" step="any" value={editing.outdoor_temp_c} style={{ flex: 1 }}
+                    id="pd-outdoor-temp" type="text" inputMode="decimal" value={editing.outdoor_temp_c} style={{ flex: 1 }}
                     onChange={(e) => updateOutdoorValue('outdoor_temp_c', 'outdoor_temp_source', e.target.value)}
                   />
                   <button
                     type="button" className="btn-ghost" style={{ flexShrink: 0 }}
+                    onMouseDown={(e) => e.preventDefault()}
                     onClick={() => updateOutdoorValue('outdoor_temp_c', 'outdoor_temp_source', toggleSign(editing.outdoor_temp_c))}
                     title="부호 바꾸기(일부 모바일은 숫자판에 '-' 키가 없어 버튼으로 바꿉니다)"
                   >

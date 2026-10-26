@@ -779,8 +779,17 @@ export default function BlendCalculator() {
               <div className="field">
                 <label>높이 보정 (cm, 음수=낮추기 / 양수=높이기)</label>
                 <div style={{ display: 'flex', gap: 6 }}>
-                  <input type="number" step="any" value={hcHeight} onChange={(e) => setHcHeight(e.target.value)} style={{ flex: 1 }} />
-                  <button type="button" className="btn-ghost" style={{ flexShrink: 0 }} onClick={() => setHcHeight((v) => toggleSign(v))} title="부호 바꾸기(일부 모바일은 숫자판에 '-' 키가 없어 버튼으로 바꿉니다)">±</button>
+                  {/* type="number"는 '-' 하나만 있는 중간 입력값을 브라우저가 받아들이지 않아(빈칸으로
+                      지워버림) 부호만 먼저 누르는 조작이 안 보였다 - text+inputMode로 바꿔 그대로 보이게 한다. */}
+                  <input type="text" inputMode="decimal" value={hcHeight} onChange={(e) => setHcHeight(e.target.value)} style={{ flex: 1 }} />
+                  <button
+                    type="button" className="btn-ghost" style={{ flexShrink: 0 }}
+                    onMouseDown={(e) => e.preventDefault()}
+                    onClick={() => setHcHeight((v) => toggleSign(v))}
+                    title="부호 바꾸기(일부 모바일은 숫자판에 '-' 키가 없어 버튼으로 바꿉니다)"
+                  >
+                    ±
+                  </button>
                 </div>
               </div>
               {hcPreview.error ? (
