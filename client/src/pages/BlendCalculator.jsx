@@ -5,7 +5,7 @@ import { BOARD_PRODUCTS, BOARD_SEASONS } from '../lib/blendBoard.js';
 import { referenceTotals, scaleReference } from '../lib/blend.js';
 import { computeHeightCorrection } from '../lib/heightCorrection.js';
 import { drawBlendResultPng, downloadCanvasPng } from '../lib/pngExport.js';
-import { formatKg, WEIGHT_STEP } from '../lib/units.js';
+import { formatKg, WEIGHT_STEP, toggleSign } from '../lib/units.js';
 import { formatKstDisplay } from '../lib/kstDate.js';
 import { computeLiquidRatioDisplay } from '../lib/foam.js';
 import { loadLastWorker, saveLastWorker } from '../lib/lastWorker.js';
@@ -778,7 +778,10 @@ export default function BlendCalculator() {
               <div className="field"><label>밀도 D (kg/m³)</label><input type="number" step="any" value={hcDensity} onChange={(e) => setHcDensity(e.target.value)} /></div>
               <div className="field">
                 <label>높이 보정 (cm, 음수=낮추기 / 양수=높이기)</label>
-                <input type="number" step="any" value={hcHeight} onChange={(e) => setHcHeight(e.target.value)} />
+                <div style={{ display: 'flex', gap: 6 }}>
+                  <input type="number" step="any" value={hcHeight} onChange={(e) => setHcHeight(e.target.value)} style={{ flex: 1 }} />
+                  <button type="button" className="btn-ghost" style={{ flexShrink: 0 }} onClick={() => setHcHeight((v) => toggleSign(v))} title="부호 바꾸기(일부 모바일은 숫자판에 '-' 키가 없어 버튼으로 바꿉니다)">±</button>
+                </div>
               </div>
               {hcPreview.error ? (
                 <div className="error-text">{hcPreview.error}</div>

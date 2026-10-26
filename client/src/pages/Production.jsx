@@ -4,7 +4,7 @@ import { api } from '../api/client.js';
 import ResponsiveTable from '../components/ResponsiveTable.jsx';
 import ConfirmDialog from '../components/ConfirmDialog.jsx';
 import { isDirty } from '../lib/dirty.js';
-import { sumByUnit, validateAmount, formatKg, fixedWeightUnit, isNonMassUnit, WEIGHT_STEP } from '../lib/units.js';
+import { sumByUnit, validateAmount, formatKg, fixedWeightUnit, isNonMassUnit, WEIGHT_STEP, toggleSign } from '../lib/units.js';
 import { polyolMdiMismatch, computeLiquidRatioValue, sumByRole, POLYOL_ROLES, MDI_ROLES } from '../lib/foam.js';
 import { computeRawTotalsDetailed } from '../lib/bom.js';
 import { recalcFromTotalRatio, referenceTotals, scaleReference } from '../lib/blend.js';
@@ -1311,10 +1311,19 @@ export default function Production() {
             <div className="grid grid-2">
               <div className="field">
                 <label htmlFor="pd-outdoor-temp">현장 실내온도 (°C){editing.outdoor_temp_source === 'manual' && <span className="badge" style={{ marginLeft: 6 }}>현장 입력</span>}{editing.outdoor_temp_source === 'auto_weather' && <span className="badge" style={{ marginLeft: 6, background: '#eef5ff' }}>외부 참고값</span>}</label>
-                <input
-                  id="pd-outdoor-temp" type="number" step="any" value={editing.outdoor_temp_c}
-                  onChange={(e) => updateOutdoorValue('outdoor_temp_c', 'outdoor_temp_source', e.target.value)}
-                />
+                <div style={{ display: 'flex', gap: 6 }}>
+                  <input
+                    id="pd-outdoor-temp" type="number" step="any" value={editing.outdoor_temp_c} style={{ flex: 1 }}
+                    onChange={(e) => updateOutdoorValue('outdoor_temp_c', 'outdoor_temp_source', e.target.value)}
+                  />
+                  <button
+                    type="button" className="btn-ghost" style={{ flexShrink: 0 }}
+                    onClick={() => updateOutdoorValue('outdoor_temp_c', 'outdoor_temp_source', toggleSign(editing.outdoor_temp_c))}
+                    title="부호 바꾸기(일부 모바일은 숫자판에 '-' 키가 없어 버튼으로 바꿉니다)"
+                  >
+                    ±
+                  </button>
+                </div>
               </div>
               <div className="field">
                 <label htmlFor="pd-outdoor-hum">현장 실내습도 (%){editing.outdoor_humidity_source === 'manual' && <span className="badge" style={{ marginLeft: 6 }}>현장 입력</span>}{editing.outdoor_humidity_source === 'auto_weather' && <span className="badge" style={{ marginLeft: 6, background: '#eef5ff' }}>외부 참고값</span>}</label>

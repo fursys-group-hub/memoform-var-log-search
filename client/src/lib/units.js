@@ -95,3 +95,11 @@ export function sumByUnit(rows) {
 export function validateAmount(amount) {
   return validateWeightAmount(amount, { label: '투입량' });
 }
+
+// 모바일 기기 중 일부(특히 안드로이드)는 type="number" 입력칸의 숫자 키패드에 '-' 키 자체가 없어
+// 음수를 아예 입력할 수 없다 - 음수가 정상 입력값인 칸(높이 보정, 실내온도 등)에 부호 토글 버튼으로 쓴다.
+export function toggleSign(value) {
+  const s = String(value ?? '').trim();
+  if (s === '') return '-';
+  return s.startsWith('-') ? s.slice(1) : `-${s}`;
+}
