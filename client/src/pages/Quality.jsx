@@ -498,11 +498,8 @@ export default function Quality() {
             <textarea id="q-note" rows={2} value={header.note} onChange={(e) => setHeader((h) => ({ ...h, note: e.target.value }))} />
           </div>
 
-          <div className="page-actions">
-            <button className="btn-primary" onClick={() => save(false)} disabled={saving}>{saving ? '저장 중…' : '저장'}</button>
-            <button className="btn-ghost" onClick={() => save(true)} disabled={saving}>저장 후 다음 기록 작성</button>
-            {returnTo && <button className="btn-ghost" onClick={requestLeave} disabled={saving}>취소</button>}
-          </div>
+          {/* .page-actions는 화면 하단에 고정(sticky)되므로 반드시 이 카드의 마지막 요소여야 한다 -
+              뒤에 다른 버튼을 더 두면 스크롤 시 고정된 막대 뒤로 가려 서로 겹친다(실제 버그로 확인되어 수정). */}
           {(hasAnyResult || hasFail) && (
             <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap', marginTop: 10 }}>
               {hasFail && (
@@ -513,6 +510,11 @@ export default function Quality() {
               {hasAnyResult && <button className="btn-danger" onClick={() => setConfirmDeleteAll(true)} disabled={saving}>검사결과 전체 삭제</button>}
             </div>
           )}
+          <div className="page-actions">
+            <button className="btn-primary" onClick={() => save(false)} disabled={saving}>{saving ? '저장 중…' : '저장'}</button>
+            <button className="btn-ghost" onClick={() => save(true)} disabled={saving}>저장 후 다음 기록 작성</button>
+            {returnTo && <button className="btn-ghost" onClick={requestLeave} disabled={saving}>취소</button>}
+          </div>
         </div>
       )}
 
