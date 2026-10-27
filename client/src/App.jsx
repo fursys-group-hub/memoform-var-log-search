@@ -88,7 +88,7 @@ function Shell() {
           <Route path="/settings" element={<Settings />} />
           <Route path="/record" element={<RecordHub />} />
           <Route path="/records/:id" element={<RequireView pageKey="production"><RecordDetail /></RequireView>} />
-          <Route path="/compare" element={<RequireView pageKey="production"><CompareRecords /></RequireView>} />
+          <Route path="/compare" element={<RequireView pageKey="compare"><CompareRecords /></RequireView>} />
           <Route path="/more" element={<More />} />
         </Routes>
       </main>

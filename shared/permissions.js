@@ -13,6 +13,10 @@ export const PAGE_KEYS = [
   { key: 'blend_calc', label: '블럭 배합 계산(계산 이력)', hasPurge: true },
   { key: 'blend_board', label: '배합표', hasPurge: false },
   { key: 'blend_correction', label: '세부배합비 보정 계산', hasPurge: false },
+  // 생산기록 열람 권한과 분리된 별도 권한이다 - 생산기록만 허용된 계정이 비교 화면까지 자동으로
+  // 열리는 버그가 있었다(화면 자체는 /api/production을 그대로 재사용하므로, 비교 화면을 쓰려면
+  // 이 권한과 'production' 열람 권한이 둘 다 있어야 한다).
+  { key: 'compare', label: '발포기록 비교', hasPurge: false },
   { key: 'settings.quality_items', label: '설정 > 품질검사 항목', hasPurge: false },
   { key: 'settings.quality_specs', label: '설정 > 품질 규격', hasPurge: false },
   { key: 'settings.similarity', label: '설정 > 유사검색 가중치', hasPurge: false },

@@ -29,8 +29,6 @@ const TABS = [
   { key: 'reactivate', label: '재활성화 리스트', perm: 'recipes' },
   { key: 'users', label: '사용자·권한 관리', perm: 'users' },
   { key: 'audit_log', label: '변경 기록', perm: 'audit_log' },
-  // 권한 신청 수락/거절은 최종관리자만 - 일반 'users' 권한 보유자도 못 보게 perm이 아니라 is_super_admin으로 따로 거른다.
-  { key: 'permission_requests', label: '권한 신청 관리', perm: null, superAdminOnly: true },
   { key: 'password', label: '비밀번호 변경', perm: null },
 ];
 
@@ -43,8 +41,8 @@ function validatePositive(value, label) {
 }
 
 export default function Settings() {
-  const { can, user } = useAuth();
-  const visibleTabs = TABS.filter((t) => (!t.perm || can(t.perm, 'view')) && (!t.superAdminOnly || user?.is_super_admin));
+  const { can } = useAuth();
+  const visibleTabs = TABS.filter((t) => !t.perm || can(t.perm, 'view'));
   const [tab, setTab] = useState(() => visibleTabs[0]?.key || 'password');
 
   useEffect(() => {
@@ -77,7 +75,6 @@ export default function Settings() {
       {tab === 'reactivate' && <ReactivatePanel can={can} />}
       {tab === 'users' && <UsersPanel />}
       {tab === 'audit_log' && <AuditLogPanel />}
-      {tab === 'permission_requests' && <PermissionRequestsPanel />}
       {tab === 'password' && <PasswordPanel />}
     </div>
   );
@@ -1500,7 +1497,7 @@ function PermissionRequestsPanel() {
 // 최종 관리자만 보이는 탭(TABS의 perm: 'users'가 can('users','view')로 걸러짐) - 계정 생성·수정·권한·
 // 비활성화·영구삭제를 모두 다룬다. 서버가 '마지막 활성 최종 관리자'는 비활성화/권한해제/삭제를 막는다.
 function UsersPanel() {
-  const { can } = useAuth();
+  const { can, user } = useAuth();
   const [list, setList] = useState([]);
   const [error, setError] = useState('');
   const [form, setForm] = useState({ username: '', name: '', department: '', initial_password: '' });
@@ -1593,6 +1590,8 @@ function UsersPanel() {
 
   return (
     <div>
+      {user?.is_super_admin && <PermissionRequestsPanel />}
+
       {error && <div className="error-text">{error}</div>}
 
       {can('users', 'create') && (
