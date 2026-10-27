@@ -5,6 +5,7 @@ import { scaleComponents } from '../lib/bom.js';
 import { formatKg, formatKgAuto, groupOf, validateAmount } from '../lib/units.js';
 import { MDI_ROLES } from '../lib/foam.js';
 import { useAuth } from '../lib/authContext.jsx';
+import { PermissionButton } from '../components/PermissionGate.jsx';
 import ResponsiveTable from '../components/ResponsiveTable.jsx';
 import ConfirmDialog from '../components/ConfirmDialog.jsx';
 
@@ -777,13 +778,12 @@ export default function BlendCorrection() {
                 <input id="bc-worker" value={worker} readOnly disabled style={{ color: 'var(--text-muted)' }} />
               </div>
             </div>
-            {can('blend_correction', 'create') && (
-              <button
-                type="button" className="btn-primary" onClick={saveCorrection} disabled={saving || (mode === 'pre' ? !preCalc || !!preCalc.error : !misdoseCalc || !!misdoseCalc.error)}
-              >
-                {saving ? '저장 중…' : '계산 결과 저장'}
-              </button>
-            )}
+            <PermissionButton
+              pageKey="blend_correction" action="create" onClick={saveCorrection}
+              disabled={saving || (mode === 'pre' ? !preCalc || !!preCalc.error : !misdoseCalc || !!misdoseCalc.error)}
+            >
+              {saving ? '저장 중…' : '계산 결과 저장'}
+            </PermissionButton>
           </div>
           </details>
         </>

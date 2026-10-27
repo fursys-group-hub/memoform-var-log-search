@@ -13,6 +13,7 @@ import RecordDetail from './pages/RecordDetail.jsx';
 import CompareRecords from './pages/CompareRecords.jsx';
 import More from './pages/More.jsx';
 import ConfirmDialog from './components/ConfirmDialog.jsx';
+import { RequireView } from './components/PermissionGate.jsx';
 import { DirtyGuardProvider, useDirtyGuard } from './lib/dirtyGuard.jsx';
 import { AuthProvider, useAuth } from './lib/authContext.jsx';
 import { SIDEBAR_NAV, BOTTOM_NAV } from './lib/nav.js';
@@ -74,18 +75,20 @@ function Shell() {
       </aside>
       <main className="content">
         <Routes>
-          <Route path="/" element={<BlendBoard />} />
-          <Route path="/recipes" element={<Recipes />} />
-          <Route path="/blend-calc" element={<BlendCalculator />} />
-          <Route path="/blend-correction" element={<BlendCorrection />} />
-          <Route path="/production" element={<Production />} />
-          <Route path="/quality" element={<Quality />} />
+          <Route path="/" element={<RequireView pageKey="blend_board"><BlendBoard /></RequireView>} />
+          <Route path="/recipes" element={<RequireView pageKey="recipes"><Recipes /></RequireView>} />
+          <Route path="/blend-calc" element={<RequireView pageKey="blend_calc"><BlendCalculator /></RequireView>} />
+          <Route path="/blend-correction" element={<RequireView pageKey="blend_correction"><BlendCorrection /></RequireView>} />
+          <Route path="/production" element={<RequireView pageKey="production"><Production /></RequireView>} />
+          <Route path="/quality" element={<RequireView pageKey="quality"><Quality /></RequireView>} />
+          {/* /search 화면은 유사검색·불량대응 두 섹션을 하나의 탭으로 묶어서 보여주므로, 섹션별 진입 차단은
+              SearchDefects.jsx 안에서 각 섹션을 개별적으로 감싼다(둘 중 하나만 권한이 있어도 화면 자체는 들어갈 수 있어야 함). */}
           <Route path="/search" element={<SearchDefects />} />
           <Route path="/defects" element={<DefectsRedirect />} />
           <Route path="/settings" element={<Settings />} />
           <Route path="/record" element={<RecordHub />} />
-          <Route path="/records/:id" element={<RecordDetail />} />
-          <Route path="/compare" element={<CompareRecords />} />
+          <Route path="/records/:id" element={<RequireView pageKey="production"><RecordDetail /></RequireView>} />
+          <Route path="/compare" element={<RequireView pageKey="production"><CompareRecords /></RequireView>} />
           <Route path="/more" element={<More />} />
         </Routes>
       </main>

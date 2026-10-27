@@ -9,6 +9,7 @@ import { formatKg, WEIGHT_STEP, toggleSign } from '../lib/units.js';
 import { formatKstDisplay } from '../lib/kstDate.js';
 import { computeLiquidRatioDisplay } from '../lib/foam.js';
 import { useAuth } from '../lib/authContext.jsx';
+import { PermissionButton } from '../components/PermissionGate.jsx';
 import { validateWeightAmount } from '../../../shared/validation.js';
 import ConfirmDialog from '../components/ConfirmDialog.jsx';
 
@@ -712,11 +713,9 @@ export default function BlendCalculator() {
               </div>
 
               <div className="modal-actions" style={{ justifyContent: 'flex-start', marginTop: 12, flexWrap: 'wrap' }}>
-                {can('blend_calc', 'create') && (
-                  <button className="btn-primary" onClick={confirmCalculation} disabled={!allRowsReady || confirming}>
-                    {confirming ? '확정 중…' : isConfirmedCurrent ? '확정됨 ✓' : '계산 확정'}
-                  </button>
-                )}
+                <PermissionButton pageKey="blend_calc" action="create" onClick={confirmCalculation} disabled={!allRowsReady || confirming}>
+                  {confirming ? '확정 중…' : isConfirmedCurrent ? '확정됨 ✓' : '계산 확정'}
+                </PermissionButton>
                 <button className="btn-ghost" onClick={handleDownload} disabled={!isConfirmedCurrent || downloading} title={isConfirmedCurrent ? '' : '먼저 계산을 확정해야 다운로드할 수 있습니다.'}>
                   {downloading ? '생성 중…' : 'PNG 다운로드'}
                 </button>

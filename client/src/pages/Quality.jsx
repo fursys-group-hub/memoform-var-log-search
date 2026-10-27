@@ -12,6 +12,7 @@ import { qualityStatusLabel, qualityStatusClass } from '../lib/qualityStatus.js'
 import { computeProposedVerdict, ISSUE_CHECK_STATES, splitIssueValue, joinIssueValue, isLegacyIssueText } from '../lib/qualityVerdict.js';
 import { useIsMobile } from '../lib/useIsMobile.js';
 import { useAuth } from '../lib/authContext.jsx';
+import { PermissionButton } from '../components/PermissionGate.jsx';
 
 export default function Quality() {
   const { user, can } = useAuth();
@@ -513,7 +514,7 @@ export default function Quality() {
             </div>
           )}
           <div className="page-actions">
-            {can('quality', 'edit') && <button className="btn-primary" onClick={() => save(false)} disabled={saving}>{saving ? '저장 중…' : '저장'}</button>}
+            <PermissionButton pageKey="quality" action="edit" onClick={() => save(false)} disabled={saving}>{saving ? '저장 중…' : '저장'}</PermissionButton>
             {can('quality', 'edit') && <button className="btn-ghost" onClick={() => save(true)} disabled={saving}>저장 후 다음 기록 작성</button>}
             {returnTo && <button className="btn-ghost" onClick={requestLeave} disabled={saving}>취소</button>}
           </div>

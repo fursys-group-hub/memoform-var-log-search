@@ -20,22 +20,29 @@ export function AuthProvider({ children }) {
   const [user, setUser] = useState(null);
   const [permissions, setPermissions] = useState({});
   const [loading, setLoading] = useState(true);
+  const [myRequests, setMyRequests] = useState([]); // 대기 중인 내 권한 신청 - 버튼을 '신청됨'으로 표시하는 데 쓴다
+
+  const refreshRequests = useCallback(async () => {
+    try { setMyRequests(await api.get('/permission-requests/mine')); } catch { /* 로그인 전이거나 실패하면 빈 목록 유지 */ }
+  }, []);
 
   const refresh = useCallback(async () => {
     const token = getSessionToken();
-    if (!token) { setUser(null); setPermissions({}); setLoading(false); return; }
+    if (!token) { setUser(null); setPermissions({}); setMyRequests([]); setLoading(false); return; }
     try {
       const res = await api.get('/auth/me');
       setUser(res.user);
       setPermissions(res.permissions || {});
+      refreshRequests();
     } catch {
       clearSessionToken();
       setUser(null);
       setPermissions({});
+      setMyRequests([]);
     } finally {
       setLoading(false);
     }
-  }, []);
+  }, [refreshRequests]);
 
   useEffect(() => { refresh(); }, [refresh]);
 
@@ -44,6 +51,7 @@ export function AuthProvider({ children }) {
     setSessionToken(res.token);
     setUser(res.user);
     setPermissions(res.permissions || {});
+    refreshRequests();
     return res.user;
   }
 
@@ -52,14 +60,26 @@ export function AuthProvider({ children }) {
     clearSessionToken();
     setUser(null);
     setPermissions({});
+    setMyRequests([]);
   }
 
   function can(pageKey, action) {
     return !!permissions[pageKey]?.[action];
   }
 
+  function hasPendingRequest(pageKey, action) {
+    return myRequests.some((r) => r.page_key === pageKey && r.action === action);
+  }
+
+  // 이미 그 권한이 있거나 이미 대기 중이면 서버가 중복 생성 없이 그대로 처리한다.
+  async function requestPermission(pageKey, action, note) {
+    const res = await api.post('/permission-requests', { page_key: pageKey, action, note });
+    await refreshRequests();
+    return res;
+  }
+
   return (
-    <AuthContext.Provider value={{ user, permissions, loading, login, logout, can, refresh }}>
+    <AuthContext.Provider value={{ user, permissions, loading, login, logout, can, refresh, myRequests, hasPendingRequest, requestPermission }}>
       {children}
     </AuthContext.Provider>
   );

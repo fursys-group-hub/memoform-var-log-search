@@ -7,6 +7,7 @@ import { isDirty } from '../lib/dirty.js';
 import { todayLocal } from '../lib/date.js';
 import { markSearchInactive } from '../lib/searchContext.js';
 import { useAuth } from '../lib/authContext.jsx';
+import { PermissionButton } from '../components/PermissionGate.jsx';
 
 const emptyFilters = { product_type: '', from: '', to: '', defect_type_id: '', status: '', material: '', variable_key: '', value_scope: 'production', variable_value: '', q: '' };
 
@@ -228,7 +229,7 @@ export function DefectsView() {
     { key: 'status', label: '조치상태', render: (r) => statusLabel(r.status) },
     { key: 'actions', label: '', render: (r) => (
       <span style={{ display: 'flex', gap: 6 }}>
-        {can('defects', 'edit') && <button className="btn-ghost" onClick={(e) => { e.stopPropagation(); openEdit(r); }}>수정</button>}
+        <PermissionButton pageKey="defects" action="edit" className="btn-ghost" onClick={(e) => { e.stopPropagation(); openEdit(r); }}>수정</PermissionButton>
         {can('defects', 'delete') && <button className="btn-danger" onClick={(e) => { e.stopPropagation(); setConfirmDelete(r); }}>삭제</button>}
       </span>
     ) },
@@ -279,7 +280,7 @@ export function DefectsView() {
         </div>
         <button className="btn-primary" onClick={search}>검색</button>
         <button className="btn-ghost" style={{ marginLeft: 8 }} onClick={resetFilters}>조건 초기화</button>
-        {can('defects', 'create') && <button className="btn-ghost" style={{ marginLeft: 8 }} onClick={openNew}>+ 새 기록</button>}
+        <PermissionButton pageKey="defects" action="create" className="btn-ghost" style={{ marginLeft: 8 }} onClick={openNew}>+ 새 기록</PermissionButton>
       </div>
 
       <div className="card">

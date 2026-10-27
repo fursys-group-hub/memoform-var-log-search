@@ -11,6 +11,7 @@ import { changedComponentKeys } from '../lib/baselineDiff.js';
 import { validateField } from '../../../shared/validation.js';
 import { buildRecipeName } from '../../../shared/recipeName.js';
 import { useAuth } from '../lib/authContext.jsx';
+import { PermissionButton } from '../components/PermissionGate.jsx';
 
 const emptyForm = {
   name: '', product_type: '', category: '', target_density: '', target_hardness: '', version_label: '', note: '',
@@ -512,7 +513,7 @@ export default function Recipes() {
     { key: 'actions', label: '', render: (r) => (
       <span style={{ display: 'flex', gap: 6 }}>
         {can('recipes', 'create') && <button className="btn-ghost" onClick={(e) => { e.stopPropagation(); copyRow(r); }}>복사</button>}
-        {can('recipes', 'edit') && <button className="btn-ghost" onClick={(e) => { e.stopPropagation(); openEdit(r); }}>수정</button>}
+        <PermissionButton pageKey="recipes" action="edit" className="btn-ghost" onClick={(e) => { e.stopPropagation(); openEdit(r); }}>수정</PermissionButton>
         {can('recipes', 'delete') && <button className="btn-danger" onClick={(e) => { e.stopPropagation(); requestRemove(r); }}>삭제</button>}
       </span>
     ) },
@@ -529,7 +530,7 @@ export default function Recipes() {
       <div className="toolbar">
         <input placeholder="레시피명 검색" value={q} onChange={(e) => setQ(e.target.value)} />
         <span className="spacer" />
-        {can('recipes', 'create') && <button className="btn-primary" onClick={openNew}>+ 새 레시피</button>}
+        <PermissionButton pageKey="recipes" action="create" onClick={openNew}>+ 새 레시피</PermissionButton>
       </div>
       <div className="card">
         {listLoading ? <p className="empty">불러오는 중…</p> : (

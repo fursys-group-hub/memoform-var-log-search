@@ -29,6 +29,8 @@ const TABS = [
   { key: 'reactivate', label: '재활성화 리스트', perm: 'recipes' },
   { key: 'users', label: '사용자·권한 관리', perm: 'users' },
   { key: 'audit_log', label: '변경 기록', perm: 'audit_log' },
+  // 권한 신청 수락/거절은 최종관리자만 - 일반 'users' 권한 보유자도 못 보게 perm이 아니라 is_super_admin으로 따로 거른다.
+  { key: 'permission_requests', label: '권한 신청 관리', perm: null, superAdminOnly: true },
   { key: 'password', label: '비밀번호 변경', perm: null },
 ];
 
@@ -41,8 +43,8 @@ function validatePositive(value, label) {
 }
 
 export default function Settings() {
-  const { can } = useAuth();
-  const visibleTabs = TABS.filter((t) => !t.perm || can(t.perm, 'view'));
+  const { can, user } = useAuth();
+  const visibleTabs = TABS.filter((t) => (!t.perm || can(t.perm, 'view')) && (!t.superAdminOnly || user?.is_super_admin));
   const [tab, setTab] = useState(() => visibleTabs[0]?.key || 'password');
 
   useEffect(() => {
@@ -75,6 +77,7 @@ export default function Settings() {
       {tab === 'reactivate' && <ReactivatePanel can={can} />}
       {tab === 'users' && <UsersPanel />}
       {tab === 'audit_log' && <AuditLogPanel />}
+      {tab === 'permission_requests' && <PermissionRequestsPanel />}
       {tab === 'password' && <PasswordPanel />}
     </div>
   );
@@ -1408,6 +1411,88 @@ function WeatherLocationPanel({ can }) {
         {can('settings.weather_location', 'edit') && <button className="btn-primary" onClick={save} disabled={saving}>{saving ? '저장 중…' : '저장'}</button>}
         {configured && can('settings.weather_location', 'delete') && <button className="btn-ghost" onClick={unset} disabled={saving}>미설정으로 되돌리기</button>}
       </div>
+    </div>
+  );
+}
+
+const ACTION_LABELS = { view: '열람', create: '기록', edit: '수정', delete: '삭제', purge: '최종삭제' };
+function pageLabel(pageKey) {
+  return PAGE_KEYS.find((p) => p.key === pageKey)?.label || pageKey;
+}
+
+// 최종관리자만 보이는 탭 - 다른 화면에서 '권한 신청하기'로 보낸 대기 요청을 수락/거절한다.
+// 수락하면 그 자리에서 user_permissions에 반영되고 감사 로그에도 남는다(서버가 원자적으로 처리).
+function PermissionRequestsPanel() {
+  const [rows, setRows] = useState([]);
+  const [error, setError] = useState('');
+  const [confirmApprove, setConfirmApprove] = useState(null);
+
+  function load() { api.get('/permission-requests/pending').then(setRows).catch((e) => setError(e.message)); }
+  useEffect(load, []);
+
+  async function approve() {
+    const row = confirmApprove;
+    setConfirmApprove(null);
+    try { await api.put(`/permission-requests/${row.id}/approve`); load(); } catch (e) { setError(e.message); }
+  }
+
+  async function reject(row) {
+    try { await api.put(`/permission-requests/${row.id}/reject`); load(); } catch (e) { setError(e.message); }
+  }
+
+  return (
+    <div className="card">
+      <div className="section-title" style={{ marginTop: 0 }}>권한 신청 관리</div>
+      <p className="hint-text" style={{ marginTop: -4 }}>다른 사람이 화면에서 '권한 신청하기'를 누르면 여기 대기 목록에 쌓입니다. 수락하면 즉시 해당 권한이 부여됩니다.</p>
+      {error && <div className="error-text">{error}</div>}
+      {rows.length === 0 ? <p className="empty">대기 중인 권한 신청이 없습니다.</p> : (
+        <>
+          <div className="desktop-only-table">
+            <table>
+              <thead><tr><th>신청자</th><th>페이지</th><th>권한</th><th>신청일시</th><th>사유</th><th></th></tr></thead>
+              <tbody>
+                {rows.map((r) => (
+                  <tr key={r.id}>
+                    <td>{r.name || r.username}{r.department ? ` (${r.department})` : ''}</td>
+                    <td>{pageLabel(r.page_key)}</td>
+                    <td>{ACTION_LABELS[r.action] || r.action}</td>
+                    <td>{formatKstDisplay(r.requested_at)}</td>
+                    <td>{r.note || '-'}</td>
+                    <td>
+                      <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
+                        <button className="btn-primary" onClick={() => setConfirmApprove(r)}>수락</button>
+                        <button className="btn-ghost" onClick={() => reject(r)}>거절</button>
+                      </div>
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+          <div className="setting-cards">
+            {rows.map((r) => (
+              <div className="setting-card" key={r.id}>
+                <div className="setting-card-title"><span>{r.name || r.username} · {pageLabel(r.page_key)} · {ACTION_LABELS[r.action] || r.action}</span></div>
+                <div className="setting-card-row"><span>신청일시</span><span>{formatKstDisplay(r.requested_at)}</span></div>
+                <div className="setting-card-row"><span>사유</span><span>{r.note || '-'}</span></div>
+                <div className="mat-card-actions">
+                  <button className="btn-primary" onClick={() => setConfirmApprove(r)}>수락</button>
+                  <button className="btn-ghost" onClick={() => reject(r)}>거절</button>
+                </div>
+              </div>
+            ))}
+          </div>
+        </>
+      )}
+
+      <ConfirmDialog
+        open={!!confirmApprove}
+        title="권한 수락"
+        message={confirmApprove ? `${confirmApprove.name || confirmApprove.username}님에게 '${pageLabel(confirmApprove.page_key)}' 페이지의 '${ACTION_LABELS[confirmApprove.action] || confirmApprove.action}' 권한을 부여합니다. 계속할까요?` : ''}
+        continueLabel="취소" discardLabel="수락"
+        onContinue={() => setConfirmApprove(null)}
+        onDiscard={approve}
+      />
     </div>
   );
 }

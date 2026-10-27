@@ -13,6 +13,7 @@ import { todayLocal, daysAgoLocal, nowLocalTimeString } from '../lib/date.js';
 import { formatKstDisplay } from '../lib/kstDate.js';
 import { markSearchInactive } from '../lib/searchContext.js';
 import { useAuth } from '../lib/authContext.jsx';
+import { PermissionButton } from '../components/PermissionGate.jsx';
 import { RecordDetailView } from './RecordDetail.jsx';
 import { diffMaterials, diffVariables, subComponentsChanged, changedComponentKeys, materialChangeKey, hasBaseline } from '../lib/baselineDiff.js';
 import { useIsMobile } from '../lib/useIsMobile.js';
@@ -967,7 +968,7 @@ export default function Production() {
         <details style={{ display: 'inline-block' }}>
           <summary className="btn-ghost" style={{ display: 'inline-block', cursor: 'pointer' }}>더보기</summary>
           <div style={{ display: 'flex', gap: 6, marginTop: 4, flexWrap: 'wrap' }}>
-            {can('production', 'edit') && <button className="btn-ghost" onClick={() => openEdit(r)}>수정</button>}
+            <PermissionButton pageKey="production" action="edit" className="btn-ghost" onClick={() => openEdit(r)}>수정</PermissionButton>
             <button className="btn-ghost" onClick={() => openRevisions(r)}>이력</button>
             {can('production', 'delete') && <button className="btn-danger" onClick={() => requestRemove(r)}>삭제</button>}
           </div>
@@ -987,7 +988,7 @@ export default function Production() {
         <div className="hint-text" style={{ margin: '2px 0 10px' }}>레시피와 목표 중량으로 배합을 계산하고 생산을 시작하세요.</div>
         <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
           <button className="btn-primary" onClick={() => navigate('/blend-calc')}>배합 계산하고 생산 시작</button>
-          {can('production', 'create') && <button className="btn-ghost" onClick={() => openNew()}>바로 생산기록 작성</button>}
+          <PermissionButton pageKey="production" action="create" className="btn-ghost" onClick={() => openNew()}>바로 생산기록 작성</PermissionButton>
         </div>
       </div>
       {dashboardStats && (
@@ -1033,7 +1034,7 @@ export default function Production() {
         <input placeholder="제품구분" value={filters.product_type} onChange={(e) => setFilters((f) => ({ ...f, product_type: e.target.value }))} />
         <input placeholder="시편번호/LOT" value={filters.q} onChange={(e) => setFilters((f) => ({ ...f, q: e.target.value }))} />
         <span className="spacer" />
-        {can('production', 'create') && <button className="btn-primary" onClick={() => openNew()}>+ 생산기록 등록</button>}
+        <PermissionButton pageKey="production" action="create" onClick={() => openNew()}>+ 생산기록 등록</PermissionButton>
       </div>
       <div className="chip-row">
         {[['', '전체'], ['today', '오늘'], ['7d', '최근 7일'], ['30d', '최근 30일']].map(([val, label]) => (

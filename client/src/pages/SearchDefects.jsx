@@ -2,6 +2,7 @@ import { useEffect, useState } from 'react';
 import { useSearchParams } from 'react-router-dom';
 import { SearchView } from './Search.jsx';
 import { DefectsView } from './Defects.jsx';
+import { RequireView } from '../components/PermissionGate.jsx';
 
 // 유사검색 페이지와 불량 대응 페이지를 탭으로 통합한 화면.
 // 각 탭은 항상 마운트된 상태로 두고 display로만 전환해야 검색 조건/결과, 작성 중인 불량 대응 폼 등
@@ -27,8 +28,8 @@ export default function SearchDefects() {
         <button className={tab === 'search' ? 'btn-primary' : 'btn-ghost'} onClick={() => setTab('search')}>유사검색</button>
         <button className={tab === 'defects' ? 'btn-primary' : 'btn-ghost'} onClick={() => setTab('defects')}>불량 대응</button>
       </div>
-      <div style={{ display: tab === 'search' ? 'block' : 'none' }}><SearchView /></div>
-      <div style={{ display: tab === 'defects' ? 'block' : 'none' }}><DefectsView /></div>
+      <div style={{ display: tab === 'search' ? 'block' : 'none' }}><RequireView pageKey="search"><SearchView /></RequireView></div>
+      <div style={{ display: tab === 'defects' ? 'block' : 'none' }}><RequireView pageKey="defects"><DefectsView /></RequireView></div>
     </div>
   );
 }

@@ -15,6 +15,7 @@ import weatherRoutes from './routes/weather.js';
 import authRoutes from './routes/auth.js';
 import usersRoutes from './routes/users.js';
 import auditLogRoutes from './routes/auditLog.js';
+import permissionRequestsRoutes from './routes/permissionRequests.js';
 
 const app = new Hono().basePath('/api');
 
@@ -34,5 +35,6 @@ app.route('/blend-corrections', blendCorrectionsRoutes);
 app.route('/weather', weatherRoutes);
 app.route('/users', usersRoutes);
 app.route('/audit-log', auditLogRoutes);
+app.route('/permission-requests', permissionRequestsRoutes);
 
 export const onRequest = handle(app);
