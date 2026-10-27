@@ -34,6 +34,7 @@ const emptyBomRow = () => ({ material_id: '', name: '', amount: '', unit: 'kg' }
 
 export default function Recipes() {
   const { can } = useAuth();
+  const canEditRecipe = can('recipes', 'edit');
   const [searchParams, setSearchParams] = useSearchParams();
   const [recipes, setRecipes] = useState([]);
   const [materials, setMaterials] = useState([]);
@@ -548,7 +549,9 @@ export default function Recipes() {
       {editing && (
         <div className="modal-backdrop" onClick={requestClose}>
           <div className="modal" onClick={(e) => e.stopPropagation()}>
-            <h2>{editing.id ? '레시피 수정' : '새 레시피'}</h2>
+            <h2>{!canEditRecipe ? '레시피 상세' : editing.id ? '레시피 수정' : '새 레시피'}</h2>
+            {!canEditRecipe && <p className="hint-text" style={{ color: 'var(--danger)', marginTop: -6 }}>열람 전용입니다 - 수정 권한이 없어 읽기만 가능합니다.</p>}
+            <div style={canEditRecipe ? undefined : { pointerEvents: 'none', opacity: 0.85 }}>
             <div className="grid grid-2">
               <div className="field">
                 <label>제품구분</label>
@@ -741,10 +744,11 @@ export default function Recipes() {
                 ))}
               </div>
             )}
+            </div>
 
             <div className="modal-actions sticky">
-              <button className="btn-ghost" onClick={requestClose} disabled={saving}>취소</button>
-              <button className="btn-primary" onClick={save} disabled={saving}>{saving ? '저장 중…' : '저장'}</button>
+              <button className="btn-ghost" onClick={requestClose} disabled={saving}>{canEditRecipe ? '취소' : '닫기'}</button>
+              {canEditRecipe && <button className="btn-primary" onClick={save} disabled={saving}>{saving ? '저장 중…' : '저장'}</button>}
             </div>
           </div>
         </div>

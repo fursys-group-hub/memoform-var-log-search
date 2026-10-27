@@ -461,6 +461,9 @@ export default function Production() {
   }
 
   async function openEdit(row) {
+    // 수정 권한이 없으면(주소 직접 입력·?open= 딥링크 등 어떤 경로로 호출돼도) 수정 폼을 절대 열지 않고
+    // 상세보기(읽기 전용) 팝업으로 대신 보여준다 - 버튼을 숨기는 것과 별개로 이 함수 자체를 막아야 한다.
+    if (!can('production', 'edit')) { setDetailId(row.id); return; }
     const requestId = ++editRequestRef.current;
     setLoadingEdit(true);
     setEditing(null);

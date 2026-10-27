@@ -9,6 +9,7 @@ import { loadSearchContext, markSearchInactive } from '../lib/searchContext.js';
 import { diffMaterials, diffVariables, subComponentsChanged, changedComponentKeys, materialChangeKey, hasBaseline } from '../lib/baselineDiff.js';
 import { loadFullRecord } from '../lib/loadFullRecord.js';
 import { splitIssueValue } from '../lib/qualityVerdict.js';
+import { PermissionButton } from '../components/PermissionGate.jsx';
 
 const STATUS_LABEL = { in_progress: '진행 중', confirmed: '효과 확인', unresolved: '미해결' };
 const statusBadgeClass = (s) => (s === 'confirmed' ? 'badge-ok' : s === 'unresolved' ? 'badge-warn' : 'badge');
@@ -274,7 +275,7 @@ export function RecordDetailView({ id, embedded = false, onClose, onEdit }) {
             </>
           )}
           <button className="btn-ghost" onClick={goBack}>{embedded ? '닫기' : backLabel}</button>
-          <button className="btn-primary" onClick={() => (onEdit ? onEdit(p.id) : navigate(`/production?open=${p.id}`))}>수정</button>
+          <PermissionButton pageKey="production" action="edit" onClick={() => (onEdit ? onEdit(p.id) : navigate(`/production?open=${p.id}`))}>수정</PermissionButton>
         </div>
       </div>
 
