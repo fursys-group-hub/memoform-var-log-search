@@ -100,6 +100,8 @@ export default function Recipes() {
   }
 
   function openBomEditor(materialId, materialName) {
+    // 버튼이 inert로 막혀 있어도, 혹시 다른 경로로 이 함수가 불려도 한 번 더 막는다(수정 권한 없으면 열람 전용).
+    if (!canEditRecipe) return;
     setBomError('');
     const existing = effectiveBom(materialId) || [];
     const rows = existing.map((c) => ({ material_id: c.component_material_id, name: c.component_name, amount: c.amount, unit: fixedWeightUnit(c.unit) }));
@@ -164,6 +166,7 @@ export default function Recipes() {
   // 서버에 바로 저장하지 않고 이 레시피의 편집 상태(subOverrides)에만 반영한다 - 레시피를 저장할 때
   // 함께 저장되며, 다른 레시피나 원료 기준값에는 영향을 주지 않는다.
   async function saveBomDraft() {
+    if (!canEditRecipe) return; // openBomEditor와 동일하게, 열람 전용 계정은 실제로 반영하지 못하게 한 번 더 막는다.
     const rows = bomDraft.rows.filter((r) => r.name.trim() && r.amount !== '');
     const seen = new Set();
     const dupNames = new Set();
@@ -551,7 +554,9 @@ export default function Recipes() {
           <div className="modal" onClick={(e) => e.stopPropagation()}>
             <h2>{!canEditRecipe ? '레시피 상세' : editing.id ? '레시피 수정' : '새 레시피'}</h2>
             {!canEditRecipe && <p className="hint-text" style={{ color: 'var(--danger)', marginTop: -6 }}>열람 전용입니다 - 수정 권한이 없어 읽기만 가능합니다.</p>}
-            <div style={canEditRecipe ? undefined : { pointerEvents: 'none', opacity: 0.85 }}>
+            {/* pointer-events만으로는 Tab+Enter/Space 같은 키보드 조작으로 내부 버튼(하위 항목 편집 등)이
+                그대로 실행될 수 있었다 - inert를 추가해 포커스·키보드 입력까지 이 영역 전체를 막는다. */}
+            <div style={canEditRecipe ? undefined : { pointerEvents: 'none', opacity: 0.85 }} inert={canEditRecipe ? undefined : ''}>
             <div className="grid grid-2">
               <div className="field">
                 <label>제품구분</label>
