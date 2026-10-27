@@ -11,8 +11,10 @@ import { toKstDateString, kstDaysAgoDateString } from '../lib/kstDate.js';
 import { qualityStatusLabel, qualityStatusClass } from '../lib/qualityStatus.js';
 import { computeProposedVerdict, ISSUE_CHECK_STATES, splitIssueValue, joinIssueValue, isLegacyIssueText } from '../lib/qualityVerdict.js';
 import { useIsMobile } from '../lib/useIsMobile.js';
+import { useAuth } from '../lib/authContext.jsx';
 
 export default function Quality() {
+  const { user, can } = useAuth();
   const navigate = useNavigate();
   const guard = useDirtyGuard();
   const isMobile = useIsMobile();
@@ -25,7 +27,7 @@ export default function Quality() {
   const [pendingRecords, setPendingRecords] = useState([]); // 기간 무관 - 미검사·진행 중(합불 미판정) 전체
   const [pendingLoading, setPendingLoading] = useState(true);
   const [items, setItems] = useState([]);
-  const [header, setHeader] = useState({ inspected_at: todayLocal(), inspector: '', note: '' });
+  const [header, setHeader] = useState({ inspected_at: todayLocal(), inspector: user.name, note: '' });
   const [values, setValues] = useState({});
   const [error, setError] = useState('');
   const [saved, setSaved] = useState(false);
@@ -73,7 +75,7 @@ export default function Quality() {
       for (const r of results) v[r.item_key] = r.value_number ?? r.value_text ?? '';
       const h = results[0]
         ? { inspected_at: results[0].inspected_at || '', inspector: results[0].inspector || '', note: results[0].note || '' }
-        : { inspected_at: todayLocal(), inspector: '', note: '' };
+        : { inspected_at: todayLocal(), inspector: user.name, note: '' };
       setValues(v);
       setHeader(h);
       setVerdictReason('');
@@ -105,7 +107,7 @@ export default function Quality() {
     setSaving(true);
     try {
       await api.put(`/quality/${productionId}`, { inspected_at: null, inspector: null, note: null, results: {} });
-      const emptyHeader = { inspected_at: todayLocal(), inspector: '', note: '' };
+      const emptyHeader = { inspected_at: todayLocal(), inspector: user.name, note: '' };
       setValues({});
       setHeader(emptyHeader);
       initialRef.current = { values: {}, header: emptyHeader };
@@ -474,7 +476,7 @@ export default function Quality() {
             </div>
             <div className="field">
               <label htmlFor="q-inspector">검사자</label>
-              <input id="q-inspector" value={header.inspector} onChange={(e) => setHeader((h) => ({ ...h, inspector: e.target.value }))} />
+              <input id="q-inspector" value={header.inspector} readOnly disabled style={{ color: 'var(--text-muted)' }} />
             </div>
           </div>
 
@@ -507,12 +509,12 @@ export default function Quality() {
                   불량 대응 기록 작성
                 </button>
               )}
-              {hasAnyResult && <button className="btn-danger" onClick={() => setConfirmDeleteAll(true)} disabled={saving}>검사결과 전체 삭제</button>}
+              {hasAnyResult && can('quality', 'delete') && <button className="btn-danger" onClick={() => setConfirmDeleteAll(true)} disabled={saving}>검사결과 전체 삭제</button>}
             </div>
           )}
           <div className="page-actions">
-            <button className="btn-primary" onClick={() => save(false)} disabled={saving}>{saving ? '저장 중…' : '저장'}</button>
-            <button className="btn-ghost" onClick={() => save(true)} disabled={saving}>저장 후 다음 기록 작성</button>
+            {can('quality', 'edit') && <button className="btn-primary" onClick={() => save(false)} disabled={saving}>{saving ? '저장 중…' : '저장'}</button>}
+            {can('quality', 'edit') && <button className="btn-ghost" onClick={() => save(true)} disabled={saving}>저장 후 다음 기록 작성</button>}
             {returnTo && <button className="btn-ghost" onClick={requestLeave} disabled={saving}>취소</button>}
           </div>
         </div>

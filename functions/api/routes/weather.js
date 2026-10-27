@@ -1,7 +1,9 @@
 import { Hono } from 'hono';
 import { localToUtc, lookupWeather } from '../../lib/weather.js';
+import { requireAuth } from '../../lib/auth.js';
 
 const app = new Hono();
+app.use('*', requireAuth());
 
 // 생산기록 화면에서 발포 날짜·시각 기준으로 외부 날씨 참고값을 조회한다 - 응답에 좌표를 절대 포함하지 않는다.
 // 위치가 설정되지 않았으면 자동 조회 없이 수동 입력을 안내한다(추정하지 않음).

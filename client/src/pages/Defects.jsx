@@ -6,6 +6,7 @@ import ConfirmDialog from '../components/ConfirmDialog.jsx';
 import { isDirty } from '../lib/dirty.js';
 import { todayLocal } from '../lib/date.js';
 import { markSearchInactive } from '../lib/searchContext.js';
+import { useAuth } from '../lib/authContext.jsx';
 
 const emptyFilters = { product_type: '', from: '', to: '', defect_type_id: '', status: '', material: '', variable_key: '', value_scope: 'production', variable_value: '', q: '' };
 
@@ -29,6 +30,7 @@ function suggestKey(label) {
 
 // 유사검색·불량 대응 통합 화면(SearchDefects.jsx)의 '불량 대응' 탭으로 쓰인다.
 export function DefectsView() {
+  const { user, can } = useAuth();
   const navigate = useNavigate();
   const [searchParams] = useSearchParams();
   const [types, setTypes] = useState([]);
@@ -105,6 +107,7 @@ export function DefectsView() {
       const matchedType = freshTypes.find((t) => defectLines.some((line) => line.startsWith(t.label)));
       const form = {
         ...emptyForm,
+        author: user.name,
         product_type: production?.product_type || '',
         production_id: prodId,
         defect_type_id: matchedType ? String(matchedType.id) : '',
@@ -124,7 +127,7 @@ export function DefectsView() {
     ? `/records/${searchParams.get('production_id')}`
     : null;
 
-  function openNew() { const form = { ...emptyForm }; initialRef.current = form; setEditing(form); setTypeAttempted(false); }
+  function openNew() { const form = { ...emptyForm, author: user.name }; initialRef.current = form; setEditing(form); setTypeAttempted(false); }
 
   function closeEditing() {
     if (returnTo) { navigate(returnTo); return; }
@@ -225,8 +228,8 @@ export function DefectsView() {
     { key: 'status', label: '조치상태', render: (r) => statusLabel(r.status) },
     { key: 'actions', label: '', render: (r) => (
       <span style={{ display: 'flex', gap: 6 }}>
-        <button className="btn-ghost" onClick={(e) => { e.stopPropagation(); openEdit(r); }}>수정</button>
-        <button className="btn-danger" onClick={(e) => { e.stopPropagation(); setConfirmDelete(r); }}>삭제</button>
+        {can('defects', 'edit') && <button className="btn-ghost" onClick={(e) => { e.stopPropagation(); openEdit(r); }}>수정</button>}
+        {can('defects', 'delete') && <button className="btn-danger" onClick={(e) => { e.stopPropagation(); setConfirmDelete(r); }}>삭제</button>}
       </span>
     ) },
   ];
@@ -276,7 +279,7 @@ export function DefectsView() {
         </div>
         <button className="btn-primary" onClick={search}>검색</button>
         <button className="btn-ghost" style={{ marginLeft: 8 }} onClick={resetFilters}>조건 초기화</button>
-        <button className="btn-ghost" style={{ marginLeft: 8 }} onClick={openNew}>+ 새 기록</button>
+        {can('defects', 'create') && <button className="btn-ghost" style={{ marginLeft: 8 }} onClick={openNew}>+ 새 기록</button>}
       </div>
 
       <div className="card">
@@ -325,7 +328,7 @@ export function DefectsView() {
                   {STATUS_OPTIONS.map((s) => <option key={s.value} value={s.value}>{s.label}</option>)}
                 </select>
               </div>
-              <div className="field"><label>작성자</label><input value={editing.author} onChange={(e) => updateField('author', e.target.value)} /></div>
+              <div className="field"><label>작성자</label><input value={editing.author} readOnly disabled style={{ color: 'var(--text-muted)' }} /></div>
             </div>
 
             <details className="field-details">

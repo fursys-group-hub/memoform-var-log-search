@@ -1,4 +1,5 @@
 import { Navigate, NavLink, Route, Routes, useLocation, useNavigate } from 'react-router-dom';
+import Login from './pages/Login.jsx';
 import Recipes from './pages/Recipes.jsx';
 import BlendCalculator from './pages/BlendCalculator.jsx';
 import BlendBoard from './pages/BlendBoard.jsx';
@@ -13,6 +14,7 @@ import CompareRecords from './pages/CompareRecords.jsx';
 import More from './pages/More.jsx';
 import ConfirmDialog from './components/ConfirmDialog.jsx';
 import { DirtyGuardProvider, useDirtyGuard } from './lib/dirtyGuard.jsx';
+import { AuthProvider, useAuth } from './lib/authContext.jsx';
 import { SIDEBAR_NAV, BOTTOM_NAV } from './lib/nav.js';
 
 // 기존 /defects 주소(다른 화면의 "불량 대응 작성" 링크 등)로 들어와도 통합 화면(/search)의
@@ -40,6 +42,12 @@ function GuardedNavLink({ to, end, className, children }) {
 
 function Shell() {
   const guard = useDirtyGuard();
+  const { user, logout } = useAuth();
+  const navigate = useNavigate();
+  async function doLogout() {
+    await logout();
+    navigate('/login', { replace: true });
+  }
   return (
     <div className="app-shell">
       <aside className="sidebar">
@@ -57,6 +65,12 @@ function Shell() {
             </GuardedNavLink>
           ))}
         </nav>
+        {user && (
+          <div style={{ marginTop: 20, paddingTop: 14, borderTop: '1px solid var(--border)', fontSize: 12, color: 'var(--text-muted)' }}>
+            <div style={{ marginBottom: 6 }}>{user.name || user.username}{user.department ? ` · ${user.department}` : ''}</div>
+            <button type="button" className="btn-ghost" style={{ width: '100%' }} onClick={doLogout}>로그아웃</button>
+          </div>
+        )}
       </aside>
       <main className="content">
         <Routes>
@@ -96,10 +110,32 @@ function Shell() {
   );
 }
 
+// 로그인 안 된 사용자는 /login으로 보낸다(세션 확인이 끝나기 전에는 깜빡이며 리다이렉트하지 않도록
+// 잠깐 빈 화면만 보여준다). 로그인 화면 자체는 사이드바·하단탭 없이 따로 둔다.
+function RequireAuth({ children }) {
+  const { user, loading } = useAuth();
+  if (loading) return null;
+  if (!user) return <Navigate to="/login" replace />;
+  if (user.must_change_password) return <Navigate to="/login" replace />;
+  return children;
+}
+
 export default function App() {
   return (
-    <DirtyGuardProvider>
-      <Shell />
-    </DirtyGuardProvider>
+    <AuthProvider>
+      <Routes>
+        <Route path="/login" element={<Login />} />
+        <Route
+          path="/*"
+          element={
+            <RequireAuth>
+              <DirtyGuardProvider>
+                <Shell />
+              </DirtyGuardProvider>
+            </RequireAuth>
+          }
+        />
+      </Routes>
+    </AuthProvider>
   );
 }

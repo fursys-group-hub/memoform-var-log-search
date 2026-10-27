@@ -4,7 +4,7 @@ import { computeBlendCorrection, computeMisdoseCorrection } from '../lib/blend.j
 import { scaleComponents } from '../lib/bom.js';
 import { formatKg, formatKgAuto, groupOf, validateAmount } from '../lib/units.js';
 import { MDI_ROLES } from '../lib/foam.js';
-import { loadLastWorker, saveLastWorker } from '../lib/lastWorker.js';
+import { useAuth } from '../lib/authContext.jsx';
 import ResponsiveTable from '../components/ResponsiveTable.jsx';
 import ConfirmDialog from '../components/ConfirmDialog.jsx';
 
@@ -45,6 +45,7 @@ function pathLabel(row) {
 //    펼쳐 개별로 실제 투입량을 입력받아 나머지(또는 전체)의 추가 투입량을 다시 계산한다.
 // 레시피/원료 테이블은 전혀 수정하지 않고 읽기만 하며, 계산 결과만 선택적으로 생산기록에 연결해 저장한다.
 export default function BlendCorrection() {
+  const { user, can } = useAuth();
   const [recipes, setRecipes] = useState([]);
   const [selectedRecipeId, setSelectedRecipeId] = useState('');
   const [recipeDetail, setRecipeDetail] = useState(null);
@@ -73,7 +74,7 @@ export default function BlendCorrection() {
   const [productions, setProductions] = useState([]);
   const [productionQuery, setProductionQuery] = useState('');
   const [selectedProductionId, setSelectedProductionId] = useState('');
-  const [worker, setWorker] = useState(() => loadLastWorker());
+  const worker = user.name; // 작업자는 로그인한 사용자 이름으로 고정된다(서버도 요청 값과 무관하게 user.name을 그대로 쓴다).
   const [saving, setSaving] = useState(false);
   const [saveError, setSaveError] = useState('');
   const [saved, setSaved] = useState(false);
@@ -406,9 +407,7 @@ export default function BlendCorrection() {
         target_total_kg: targetTotal !== '' ? Number(targetTotal) : null,
         rows,
         warning: mode === 'misdose' && scope === 'subOnly' ? '하위 혼합 배합군만 보정(MDI 등 나머지 배합군은 변경하지 않음)' : (calc.warning || null),
-        worker: worker || null,
       });
-      if (worker) saveLastWorker(worker);
       setSaved(true);
     } catch (e) {
       setSaveError(e.message);
@@ -775,14 +774,16 @@ export default function BlendCorrection() {
               </div>
               <div className="field">
                 <label htmlFor="bc-worker">작업자</label>
-                <input id="bc-worker" value={worker} onChange={(e) => setWorker(e.target.value)} />
+                <input id="bc-worker" value={worker} readOnly disabled style={{ color: 'var(--text-muted)' }} />
               </div>
             </div>
-            <button
-              type="button" className="btn-primary" onClick={saveCorrection} disabled={saving || (mode === 'pre' ? !preCalc || !!preCalc.error : !misdoseCalc || !!misdoseCalc.error)}
-            >
-              {saving ? '저장 중…' : '계산 결과 저장'}
-            </button>
+            {can('blend_correction', 'create') && (
+              <button
+                type="button" className="btn-primary" onClick={saveCorrection} disabled={saving || (mode === 'pre' ? !preCalc || !!preCalc.error : !misdoseCalc || !!misdoseCalc.error)}
+              >
+                {saving ? '저장 중…' : '계산 결과 저장'}
+              </button>
+            )}
           </div>
           </details>
         </>

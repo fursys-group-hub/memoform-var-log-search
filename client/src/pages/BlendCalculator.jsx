@@ -8,7 +8,7 @@ import { drawBlendResultPng, downloadCanvasPng } from '../lib/pngExport.js';
 import { formatKg, WEIGHT_STEP, toggleSign } from '../lib/units.js';
 import { formatKstDisplay } from '../lib/kstDate.js';
 import { computeLiquidRatioDisplay } from '../lib/foam.js';
-import { loadLastWorker, saveLastWorker } from '../lib/lastWorker.js';
+import { useAuth } from '../lib/authContext.jsx';
 import { validateWeightAmount } from '../../../shared/validation.js';
 import ConfirmDialog from '../components/ConfirmDialog.jsx';
 
@@ -32,6 +32,7 @@ const HC_SIZE_OPTIONS = [
 ];
 
 export default function BlendCalculator() {
+  const { user, can } = useAuth();
   const navigate = useNavigate();
   const [searchParams, setSearchParams] = useSearchParams();
   const [refType, setRefType] = useState('recipe'); // 'recipe' | 'production'
@@ -44,7 +45,7 @@ export default function BlendCalculator() {
   const [loadingRef, setLoadingRef] = useState(false);
   const [error, setError] = useState('');
   const [targets, setTargets] = useState({ S: '', SS: '', Q: '', K_KK: '' });
-  const [worker, setWorker] = useState(() => loadLastWorker());
+  const worker = user.name; // 작업자는 로그인한 사용자 이름으로 고정된다(서버도 요청 값과 무관하게 user.name을 그대로 쓴다).
   const [downloading, setDownloading] = useState(false);
   const [downloadNote, setDownloadNote] = useState('');
 
@@ -192,7 +193,7 @@ export default function BlendCalculator() {
   async function archiveCalcRow() {
     if (!deleteCalcReason.trim()) return;
     try {
-      await api.put(`/blend-downloads/${confirmDeleteCalc.id}/archive`, { reason: deleteCalcReason.trim(), deleted_by: loadLastWorker() || null });
+      await api.put(`/blend-downloads/${confirmDeleteCalc.id}/archive`, { reason: deleteCalcReason.trim() });
       setConfirmDeleteCalc(null);
       setDeleteCalcReason('');
       loadLog();
@@ -470,9 +471,8 @@ export default function BlendCalculator() {
       const res = await api.post('/blend-downloads', {
         ref_type: refType, ref_id: selectedId, product_type: refDetail?.product_type || null, base_name: baseName,
         sizes: Object.fromEntries(SIZE_ROWS.map((r) => [r.key, targets[r.key]])), results: resultRows,
-        worker: worker || null, recipe_version_snapshot: recipeVersionSnapshot,
+        recipe_version_snapshot: recipeVersionSnapshot,
       });
-      saveLastWorker(worker);
       setConfirmedId(res.id);
       setConfirmedSignature(sig);
       setConfirmNote('계산이 확정되었습니다. 이제 PNG를 다운로드하거나 생산기록을 시작할 수 있습니다.');
@@ -560,7 +560,7 @@ export default function BlendCalculator() {
       const current = slotInfo(manualSlot.product_key, manualSlot.season);
       await api.post('/blend-board/register', {
         product_key: manualSlot.product_key, season: manualSlot.season, calc_id: registerSource.id,
-        registered_by: worker || null, expected_current_id: current?.registration?.id ?? null,
+        expected_current_id: current?.registration?.id ?? null,
       });
       setRegisterDone(true);
     } catch (e) {
@@ -683,7 +683,7 @@ export default function BlendCalculator() {
                 })}
                 <div className="field">
                   <label>작업자</label>
-                  <input value={worker} onChange={(e) => setWorker(e.target.value)} placeholder="확정 기록에 함께 저장됩니다" />
+                  <input value={worker} readOnly disabled style={{ color: 'var(--text-muted)' }} />
                 </div>
               </div>
 
@@ -712,9 +712,11 @@ export default function BlendCalculator() {
               </div>
 
               <div className="modal-actions" style={{ justifyContent: 'flex-start', marginTop: 12, flexWrap: 'wrap' }}>
-                <button className="btn-primary" onClick={confirmCalculation} disabled={!allRowsReady || confirming}>
-                  {confirming ? '확정 중…' : isConfirmedCurrent ? '확정됨 ✓' : '계산 확정'}
-                </button>
+                {can('blend_calc', 'create') && (
+                  <button className="btn-primary" onClick={confirmCalculation} disabled={!allRowsReady || confirming}>
+                    {confirming ? '확정 중…' : isConfirmedCurrent ? '확정됨 ✓' : '계산 확정'}
+                  </button>
+                )}
                 <button className="btn-ghost" onClick={handleDownload} disabled={!isConfirmedCurrent || downloading} title={isConfirmedCurrent ? '' : '먼저 계산을 확정해야 다운로드할 수 있습니다.'}>
                   {downloading ? '생성 중…' : 'PNG 다운로드'}
                 </button>
@@ -986,8 +988,8 @@ export default function BlendCalculator() {
                         <div style={{ display: 'flex', gap: 4, flexWrap: 'wrap' }}>
                           <button className="btn-ghost" onClick={() => loadFromHistory(row)}>이 조건으로 새 계산</button>
                           <button className="btn-ghost" onClick={() => downloadFromLogRow(row)}>PNG 다운로드</button>
-                          <button className="btn-ghost" onClick={() => openRegisterForLogRow(row)} disabled={(row.results || []).every((r) => r.polKg == null)}>메인 배합판에 등록</button>
-                          <button className="btn-danger" onClick={() => { setConfirmDeleteCalc(row); setDeleteCalcReason(''); }}>삭제</button>
+                          {can('blend_board', 'create') && <button className="btn-ghost" onClick={() => openRegisterForLogRow(row)} disabled={(row.results || []).every((r) => r.polKg == null)}>메인 배합판에 등록</button>}
+                          {can('blend_calc', 'delete') && <button className="btn-danger" onClick={() => { setConfirmDeleteCalc(row); setDeleteCalcReason(''); }}>삭제</button>}
                         </div>
                       </td>
                     </tr>
@@ -1011,8 +1013,8 @@ export default function BlendCalculator() {
                   <div className="mat-card-actions">
                     <button className="btn-ghost" onClick={() => loadFromHistory(row)}>이 조건으로 새 계산</button>
                     <button className="btn-ghost" onClick={() => downloadFromLogRow(row)}>PNG 다운로드</button>
-                    <button className="btn-ghost" onClick={() => openRegisterForLogRow(row)} disabled={(row.results || []).every((r) => r.polKg == null)}>메인 배합판에 등록</button>
-                    <button className="btn-danger" onClick={() => { setConfirmDeleteCalc(row); setDeleteCalcReason(''); }}>삭제</button>
+                    {can('blend_board', 'create') && <button className="btn-ghost" onClick={() => openRegisterForLogRow(row)} disabled={(row.results || []).every((r) => r.polKg == null)}>메인 배합판에 등록</button>}
+                    {can('blend_calc', 'delete') && <button className="btn-danger" onClick={() => { setConfirmDeleteCalc(row); setDeleteCalcReason(''); }}>삭제</button>}
                   </div>
                 </div>
               ))}

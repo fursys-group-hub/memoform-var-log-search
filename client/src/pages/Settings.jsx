@@ -3,10 +3,11 @@ import { useNavigate } from 'react-router-dom';
 import { api } from '../api/client.js';
 import ConfirmDialog from '../components/ConfirmDialog.jsx';
 import { validateField, validateNumber } from '../../../shared/validation.js';
+import { PAGE_KEYS } from '../../../shared/permissions.js';
 import { ROLE_SUGGESTIONS } from '../lib/foam.js';
 import { fixedWeightUnit, isNonMassUnit, WEIGHT_STEP } from '../lib/units.js';
 import { BOARD_PRODUCTS, BOARD_SEASONS } from '../lib/blendBoard.js';
-import { getSettingsToken, setSettingsToken } from '../lib/settingsAuth.js';
+import { useAuth } from '../lib/authContext.jsx';
 import { formatKg } from '../lib/units.js';
 import { formatKstDisplay } from '../lib/kstDate.js';
 
@@ -14,17 +15,21 @@ import { formatKstDisplay } from '../lib/kstDate.js';
 // 돌아와도 유지하기 위한 모듈 스코프 캐시(새로고침하면 비워짐 - 그 정도는 요구되지 않았다).
 let materialImpactCache = null;
 
+// perm: 이 탭을 보려면 필요한 열람 권한(없으면 로그인만 되어 있으면 항상 노출). 실제 차단은
+// 각 API가 서버에서 하므로, 여기 필터는 '쓸 수 없는 메뉴를 안 보여주는' UX용일 뿐이다.
 const TABS = [
-  { key: 'materials', label: '원료 관리' },
-  { key: 'quality', label: '품질검사 항목' },
-  { key: 'quality-specs', label: '제품별 품질 규격' },
-  { key: 'similarity', label: '검색 중요도 설정' },
-  { key: 'defects', label: '불량유형 관리' },
-  { key: 'foam-size', label: '발포 사이즈·보정 설정' },
-  { key: 'board-mapping', label: '배합표 기본 위치' },
-  { key: 'weather-location', label: '온습도 조회 장소' },
-  { key: 'reactivate', label: '재활성화 리스트' },
-  { key: 'password', label: '비밀번호 설정' },
+  { key: 'materials', label: '원료 관리', perm: 'materials' },
+  { key: 'quality', label: '품질검사 항목', perm: 'settings.quality_items' },
+  { key: 'quality-specs', label: '제품별 품질 규격', perm: 'settings.quality_specs' },
+  { key: 'similarity', label: '검색 중요도 설정', perm: 'settings.similarity' },
+  { key: 'defects', label: '불량유형 관리', perm: 'settings.defect_types' },
+  { key: 'foam-size', label: '발포 사이즈·보정 설정', perm: 'settings.foam_size' },
+  { key: 'board-mapping', label: '배합표 기본 위치', perm: 'settings.board_mapping' },
+  { key: 'weather-location', label: '온습도 조회 장소', perm: 'settings.weather_location' },
+  { key: 'reactivate', label: '재활성화 리스트', perm: 'recipes' },
+  { key: 'users', label: '사용자·권한 관리', perm: 'users' },
+  { key: 'audit_log', label: '변경 기록', perm: 'audit_log' },
+  { key: 'password', label: '비밀번호 변경', perm: null },
 ];
 
 // [발포 사이즈·보정 설정] - 치수(가로/세로)·보정계수는 양수만 허용한다(서버와 동일한 규칙).
@@ -36,44 +41,14 @@ function validatePositive(value, label) {
 }
 
 export default function Settings() {
-  const [tab, setTab] = useState('materials');
-  const [unlocked] = useState(() => !!getSettingsToken());
-  const [password, setPassword] = useState('');
-  const [loginError, setLoginError] = useState('');
-  const [loggingIn, setLoggingIn] = useState(false);
+  const { can } = useAuth();
+  const visibleTabs = TABS.filter((t) => !t.perm || can(t.perm, 'view'));
+  const [tab, setTab] = useState(() => visibleTabs[0]?.key || 'password');
 
-  async function login(e) {
-    e.preventDefault();
-    setLoggingIn(true);
-    setLoginError('');
-    try {
-      const res = await api.post('/auth/login', { password });
-      setSettingsToken(res.token);
-      window.location.reload(); // 토큰이 반영된 상태로 모든 설정 데이터를 새로 불러온다.
-    } catch (err) {
-      setLoginError(err.message);
-      setLoggingIn(false);
-    }
-  }
-
-  if (!unlocked) {
-    return (
-      <div>
-        <div className="page-header">
-          <h1>설정</h1>
-          <p>설정 화면은 비밀번호로 보호됩니다.</p>
-        </div>
-        <form className="card" style={{ maxWidth: 360 }} onSubmit={login}>
-          {loginError && <div className="error-text">{loginError}</div>}
-          <div className="field">
-            <label htmlFor="settings-password">비밀번호</label>
-            <input id="settings-password" type="password" autoFocus value={password} onChange={(e) => setPassword(e.target.value)} />
-          </div>
-          <button className="btn-primary" type="submit" disabled={loggingIn || !password}>{loggingIn ? '확인 중…' : '확인'}</button>
-        </form>
-      </div>
-    );
-  }
+  useEffect(() => {
+    if (!visibleTabs.some((t) => t.key === tab)) setTab(visibleTabs[0]?.key || 'password');
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [visibleTabs.map((t) => t.key).join(',')]);
 
   return (
     <div>
@@ -85,47 +60,45 @@ export default function Settings() {
         관리자용 설정 화면입니다. 여기서 바꾼 값은 저장 즉시 모든 기록·검색 화면에 반영됩니다 — 현장 기록 작업과는 별도로 관리하세요.
       </p>
       <div className="toolbar">
-        {TABS.map((t) => (
+        {visibleTabs.map((t) => (
           <button key={t.key} className={tab === t.key ? 'btn-primary' : 'btn-ghost'} onClick={() => setTab(t.key)}>{t.label}</button>
         ))}
       </div>
-      {tab === 'materials' && <MaterialsPanel />}
-      {tab === 'quality' && <QualityItemsPanel />}
-      {tab === 'similarity' && <SimilarityPanel />}
-      {tab === 'defects' && <DefectTypesPanel />}
-      {tab === 'foam-size' && <FoamSizePanel />}
-      {tab === 'quality-specs' && <QualitySpecsPanel />}
-      {tab === 'board-mapping' && <RecipeBoardMappingPanel />}
-      {tab === 'weather-location' && <WeatherLocationPanel />}
-      {tab === 'reactivate' && <ReactivatePanel />}
+      {tab === 'materials' && <MaterialsPanel can={can} />}
+      {tab === 'quality' && <QualityItemsPanel can={can} />}
+      {tab === 'similarity' && <SimilarityPanel can={can} />}
+      {tab === 'defects' && <DefectTypesPanel can={can} />}
+      {tab === 'foam-size' && <FoamSizePanel can={can} />}
+      {tab === 'quality-specs' && <QualitySpecsPanel can={can} />}
+      {tab === 'board-mapping' && <RecipeBoardMappingPanel can={can} />}
+      {tab === 'weather-location' && <WeatherLocationPanel can={can} />}
+      {tab === 'reactivate' && <ReactivatePanel can={can} />}
+      {tab === 'users' && <UsersPanel />}
+      {tab === 'audit_log' && <AuditLogPanel />}
       {tab === 'password' && <PasswordPanel />}
     </div>
   );
 }
 
-// 설정 화면 비밀번호(4자리 PIN)를 앱 안에서 바꾼다 - 바꾸면 이 토큰(현재 로그인)은 그대로 유지되고,
-// 다음 로그인부터 새 PIN이 적용된다.
+// 본인 비밀번호 변경 - 로그인 계정 본인만 바꿀 수 있고, 현재 비밀번호 확인이 필요하다.
 function PasswordPanel() {
-  const [currentPin, setCurrentPin] = useState('');
-  const [newPin, setNewPin] = useState('');
-  const [confirmPin, setConfirmPin] = useState('');
+  const [currentPassword, setCurrentPassword] = useState('');
+  const [newPassword, setNewPassword] = useState('');
+  const [confirmPassword, setConfirmPassword] = useState('');
   const [error, setError] = useState('');
   const [saved, setSaved] = useState(false);
   const [saving, setSaving] = useState(false);
 
-  async function changePin(e) {
+  async function changePassword(e) {
     e.preventDefault();
     setError('');
     setSaved(false);
-    if (!/^\d{4}$/.test(newPin)) { setError('새 PIN은 숫자 4자리로 입력하세요.'); return; }
-    if (newPin !== confirmPin) { setError('새 PIN이 서로 일치하지 않습니다.'); return; }
+    if (newPassword.length < 4) { setError('새 비밀번호를 4자 이상 입력하세요.'); return; }
+    if (newPassword !== confirmPassword) { setError('새 비밀번호가 서로 일치하지 않습니다.'); return; }
     setSaving(true);
     try {
-      // 바꾸기 전에 지금 PIN(또는 기존 비밀번호)이 맞는지 다시 확인한다 - 로그인된 화면을 잠깐 열어둔 채
-      // 자리를 비웠을 때 다른 사람이 그대로 바꾸지 못하게 한다.
-      await api.post('/auth/login', { password: currentPin });
-      await api.put('/auth/pin', { pin: newPin });
-      setCurrentPin(''); setNewPin(''); setConfirmPin('');
+      await api.put('/auth/me/password', { current_password: currentPassword, new_password: newPassword });
+      setCurrentPassword(''); setNewPassword(''); setConfirmPassword('');
       setSaved(true);
     } catch (err) {
       setError(err.message);
@@ -136,31 +109,25 @@ function PasswordPanel() {
 
   return (
     <div className="card" style={{ maxWidth: 360 }}>
-      <div className="section-title" style={{ marginTop: 0 }}>비밀번호 설정</div>
-      <p className="hint-text" style={{ marginTop: -4 }}>설정 화면 진입에 쓰는 비밀번호를 숫자 4자리 PIN으로 바꿉니다.</p>
+      <div className="section-title" style={{ marginTop: 0 }}>비밀번호 변경</div>
+      <p className="hint-text" style={{ marginTop: -4 }}>로그인 비밀번호를 바꿉니다.</p>
       {error && <div className="error-text">{error}</div>}
-      {saved && !error && <p className="hint-text" style={{ color: 'var(--ok)' }}>PIN이 변경되었습니다.</p>}
-      <form onSubmit={changePin}>
+      {saved && !error && <p className="hint-text" style={{ color: 'var(--ok)' }}>비밀번호가 변경되었습니다.</p>}
+      <form onSubmit={changePassword}>
         <div className="field">
           <label htmlFor="pw-current">현재 비밀번호</label>
-          <input id="pw-current" type="password" value={currentPin} onChange={(e) => setCurrentPin(e.target.value)} autoComplete="off" />
+          <input id="pw-current" type="password" value={currentPassword} onChange={(e) => setCurrentPassword(e.target.value)} autoComplete="off" />
         </div>
         <div className="field">
-          <label htmlFor="pw-new">새 PIN (숫자 4자리)</label>
-          <input
-            id="pw-new" type="password" inputMode="numeric" pattern="\d{4}" maxLength={4} autoComplete="off"
-            value={newPin} onChange={(e) => setNewPin(e.target.value.replace(/\D/g, '').slice(0, 4))}
-          />
+          <label htmlFor="pw-new">새 비밀번호</label>
+          <input id="pw-new" type="password" autoComplete="off" value={newPassword} onChange={(e) => setNewPassword(e.target.value)} />
         </div>
         <div className="field">
-          <label htmlFor="pw-confirm">새 PIN 확인</label>
-          <input
-            id="pw-confirm" type="password" inputMode="numeric" pattern="\d{4}" maxLength={4} autoComplete="off"
-            value={confirmPin} onChange={(e) => setConfirmPin(e.target.value.replace(/\D/g, '').slice(0, 4))}
-          />
+          <label htmlFor="pw-confirm">새 비밀번호 확인</label>
+          <input id="pw-confirm" type="password" autoComplete="off" value={confirmPassword} onChange={(e) => setConfirmPassword(e.target.value)} />
         </div>
-        <button className="btn-primary" type="submit" disabled={saving || !currentPin || newPin.length !== 4 || confirmPin.length !== 4}>
-          {saving ? '변경 중…' : 'PIN 변경'}
+        <button className="btn-primary" type="submit" disabled={saving || !currentPassword || !newPassword || !confirmPassword}>
+          {saving ? '변경 중…' : '비밀번호 변경'}
         </button>
       </form>
     </div>
@@ -169,7 +136,7 @@ function PasswordPanel() {
 
 // 비활성 레시피(재활성화/최종 삭제)와 삭제된 계산 이력(복원)을 모아 관리한다 - 레시피/계산 확정 기록의
 // 정상 목록에는 보이지 않는 항목을 여기서만 다룬다.
-function ReactivatePanel() {
+function ReactivatePanel({ can }) {
   const [recipes, setRecipes] = useState([]);
   const [recipesError, setRecipesError] = useState('');
   const [deletedCalcs, setDeletedCalcs] = useState([]);
@@ -220,8 +187,8 @@ function ReactivatePanel() {
                   <td>{r.production_count}건</td>
                   <td>
                     <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
-                      <button className="btn-ghost" onClick={() => reactivateRecipe(r)}>재활성화</button>
-                      <button className="btn-danger" onClick={() => setConfirmPurge(r)}>최종 삭제</button>
+                      {can('recipes', 'edit') && <button className="btn-ghost" onClick={() => reactivateRecipe(r)}>재활성화</button>}
+                      {can('recipes', 'purge') && <button className="btn-danger" onClick={() => setConfirmPurge(r)}>최종 삭제</button>}
                     </div>
                   </td>
                 </tr>
@@ -250,8 +217,8 @@ function ReactivatePanel() {
                   <td>
                     <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
                       <button className="btn-ghost" onClick={() => setCalcDetail(row)}>상세</button>
-                      <button className="btn-primary" onClick={() => restoreCalc(row)}>복원</button>
-                      <button className="btn-danger" onClick={() => setConfirmCalcPurge(row)}>최종 삭제</button>
+                      {can('blend_calc', 'edit') && <button className="btn-primary" onClick={() => restoreCalc(row)}>복원</button>}
+                      {can('blend_calc', 'purge') && <button className="btn-danger" onClick={() => setConfirmCalcPurge(row)}>최종 삭제</button>}
                     </div>
                   </td>
                 </tr>
@@ -306,7 +273,7 @@ function ReactivatePanel() {
   );
 }
 
-function MaterialsPanel() {
+function MaterialsPanel({ can }) {
   const navigate = useNavigate();
   const [list, setList] = useState([]);
   const [form, setForm] = useState({ name: '', code: '', unit: 'kg', default_role: '' });
@@ -538,7 +505,7 @@ function MaterialsPanel() {
         <div className="field"><label>단위</label><input value={form.unit} onChange={(e) => setForm((f) => ({ ...f, unit: e.target.value }))} /></div>
         <div className="field"><label>역할</label><input list="material-role-options" value={form.default_role} onChange={(e) => setForm((f) => ({ ...f, default_role: e.target.value }))} /></div>
       </div>
-      <button className="btn-primary" onClick={add}>추가</button>
+      {can('materials', 'create') && <button className="btn-primary" onClick={add}>추가</button>}
 
       <div className="desktop-only-table">
         <table style={{ marginTop: 16 }}>
@@ -549,17 +516,17 @@ function MaterialsPanel() {
                 <td>{m.name}</td><td>{m.code}</td><td>{m.unit}</td>
                 <td>
                   <span style={{ display: 'flex', gap: 4, alignItems: 'center' }}>
-                    <input list="material-role-options" style={{ width: 100 }} value={draft[m.id] ?? ''} onChange={(e) => setDraft((d) => ({ ...d, [m.id]: e.target.value }))} />
-                    <button className="btn-ghost" style={{ padding: '4px 8px', fontSize: 12 }} onClick={() => applyRole(m)}>적용</button>
+                    <input list="material-role-options" disabled={!can('materials', 'edit')} style={{ width: 100 }} value={draft[m.id] ?? ''} onChange={(e) => setDraft((d) => ({ ...d, [m.id]: e.target.value }))} />
+                    {can('materials', 'edit') && <button className="btn-ghost" style={{ padding: '4px 8px', fontSize: 12 }} onClick={() => applyRole(m)}>적용</button>}
                     <span style={{ fontSize: 11, color: status[m.id] === 'error' ? 'var(--danger)' : 'var(--text-muted)' }}>{statusText(m.id)}</span>
                   </span>
                 </td>
                 <td><span className={`badge ${m.is_active ? 'badge-ok' : ''}`}>{m.is_active ? '사용' : '중지'}</span></td>
                 <td style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
-                  <button className="btn-ghost" onClick={() => openEditMaterial(m)}>수정</button>
-                  <button className="btn-ghost" onClick={() => openBaseline(m)}>하위 기준값</button>
-                  <button className="btn-ghost" onClick={() => toggleActive(m)}>{m.is_active ? '중지' : '재사용'}</button>
-                  <button className="btn-danger" onClick={() => setConfirmTarget(m)}>삭제</button>
+                  {can('materials', 'edit') && <button className="btn-ghost" onClick={() => openEditMaterial(m)}>수정</button>}
+                  {can('materials', 'edit') && <button className="btn-ghost" onClick={() => openBaseline(m)}>하위 기준값</button>}
+                  {can('materials', 'edit') && <button className="btn-ghost" onClick={() => toggleActive(m)}>{m.is_active ? '중지' : '재사용'}</button>}
+                  {can('materials', 'delete') && <button className="btn-danger" onClick={() => setConfirmTarget(m)}>삭제</button>}
                 </td>
               </tr>
             ))}
@@ -577,14 +544,14 @@ function MaterialsPanel() {
             <div className="setting-card-row"><span>단위</span><span>{m.unit}</span></div>
             <div className="setting-card-row">
               <span>역할</span>
-              <input list="material-role-options" style={{ width: 110 }} value={draft[m.id] ?? ''} onChange={(e) => setDraft((d) => ({ ...d, [m.id]: e.target.value }))} />
+              <input list="material-role-options" disabled={!can('materials', 'edit')} style={{ width: 110 }} value={draft[m.id] ?? ''} onChange={(e) => setDraft((d) => ({ ...d, [m.id]: e.target.value }))} />
             </div>
             {status[m.id] && <div className="hint-text" style={{ color: status[m.id] === 'error' ? 'var(--danger)' : undefined }}>{statusText(m.id)}</div>}
             <div className="mat-card-actions">
-              <button className="btn-ghost" onClick={() => applyRole(m)}>역할 적용</button>
-              <button className="btn-ghost" onClick={() => openEditMaterial(m)}>수정</button>
-              <button className="btn-ghost" onClick={() => toggleActive(m)}>{m.is_active ? '중지' : '재사용'}</button>
-              <button className="btn-danger" onClick={() => setConfirmTarget(m)}>삭제</button>
+              {can('materials', 'edit') && <button className="btn-ghost" onClick={() => applyRole(m)}>역할 적용</button>}
+              {can('materials', 'edit') && <button className="btn-ghost" onClick={() => openEditMaterial(m)}>수정</button>}
+              {can('materials', 'edit') && <button className="btn-ghost" onClick={() => toggleActive(m)}>{m.is_active ? '중지' : '재사용'}</button>}
+              {can('materials', 'delete') && <button className="btn-danger" onClick={() => setConfirmTarget(m)}>삭제</button>}
             </div>
           </div>
         ))}
@@ -665,7 +632,7 @@ function MaterialsPanel() {
   );
 }
 
-function QualityItemsPanel() {
+function QualityItemsPanel({ can }) {
   const [list, setList] = useState([]);
   const [draft, setDraft] = useState({}); // id -> { min_value, max_value } 편집 초안(적용 전까지 서버로 안 보냄)
   const [status, setStatus] = useState({}); // id -> 'saving'|'saved'|'error'
@@ -751,7 +718,7 @@ function QualityItemsPanel() {
           </select>
         </div>
       </div>
-      <button className="btn-primary" onClick={add}>추가</button>
+      {can('settings.quality_items', 'create') && <button className="btn-primary" onClick={add}>추가</button>}
       <p className="hint-text">'필수'로 지정한 숫자 항목은 값이 비어있거나 허용범위(규격)가 없으면 품질검사 화면에서 합격 판정안을 자동으로 제안하지 않습니다(검사자가 직접 판정).</p>
 
       <div className="desktop-only-table">
@@ -764,18 +731,18 @@ function QualityItemsPanel() {
                 <td>
                   {i.data_type === 'number' ? (
                     <span style={{ display: 'flex', gap: 4, alignItems: 'center' }}>
-                      <input type="number" step="any" style={{ width: 70 }} value={draft[i.id]?.min_value ?? ''} onChange={(e) => setDraft((d) => ({ ...d, [i.id]: { ...d[i.id], min_value: e.target.value } }))} />
+                      <input type="number" step="any" disabled={!can('settings.quality_items', 'edit')} style={{ width: 70 }} value={draft[i.id]?.min_value ?? ''} onChange={(e) => setDraft((d) => ({ ...d, [i.id]: { ...d[i.id], min_value: e.target.value } }))} />
                       ~
-                      <input type="number" step="any" style={{ width: 70 }} value={draft[i.id]?.max_value ?? ''} onChange={(e) => setDraft((d) => ({ ...d, [i.id]: { ...d[i.id], max_value: e.target.value } }))} />
-                      <button className="btn-ghost" style={{ padding: '4px 8px', fontSize: 12 }} onClick={() => applyRange(i)}>적용</button>
+                      <input type="number" step="any" disabled={!can('settings.quality_items', 'edit')} style={{ width: 70 }} value={draft[i.id]?.max_value ?? ''} onChange={(e) => setDraft((d) => ({ ...d, [i.id]: { ...d[i.id], max_value: e.target.value } }))} />
+                      {can('settings.quality_items', 'edit') && <button className="btn-ghost" style={{ padding: '4px 8px', fontSize: 12 }} onClick={() => applyRange(i)}>적용</button>}
                     </span>
                   ) : ''}
                 </td>
-                <td>{i.data_type === 'number' && <input type="checkbox" checked={!!i.is_required} onChange={() => toggleRequired(i)} />}</td>
+                <td>{i.data_type === 'number' && <input type="checkbox" disabled={!can('settings.quality_items', 'edit')} checked={!!i.is_required} onChange={() => toggleRequired(i)} />}</td>
                 <td><span className={`badge ${i.is_active ? 'badge-ok' : ''}`}>{i.is_active ? '사용' : '중지'}</span></td>
                 <td style={{ fontSize: 12, color: status[i.id] === 'error' ? 'var(--danger)' : 'var(--text-muted)' }}>
                   {statusText(i.id)}
-                  <button className="btn-ghost" style={{ marginLeft: 6, padding: '4px 8px', fontSize: 12 }} onClick={() => toggleActive(i)}>{i.is_active ? '중지' : '재사용'}</button>
+                  {can('settings.quality_items', 'edit') && <button className="btn-ghost" style={{ marginLeft: 6, padding: '4px 8px', fontSize: 12 }} onClick={() => toggleActive(i)}>{i.is_active ? '중지' : '재사용'}</button>}
                 </td>
               </tr>
             ))}
@@ -795,21 +762,21 @@ function QualityItemsPanel() {
                 <div className="setting-card-row">
                   <span>허용범위</span>
                   <span style={{ display: 'flex', gap: 4 }}>
-                    <input type="number" step="any" style={{ width: 70 }} value={draft[i.id]?.min_value ?? ''} onChange={(e) => setDraft((d) => ({ ...d, [i.id]: { ...d[i.id], min_value: e.target.value } }))} />
+                    <input type="number" step="any" disabled={!can('settings.quality_items', 'edit')} style={{ width: 70 }} value={draft[i.id]?.min_value ?? ''} onChange={(e) => setDraft((d) => ({ ...d, [i.id]: { ...d[i.id], min_value: e.target.value } }))} />
                     ~
-                    <input type="number" step="any" style={{ width: 70 }} value={draft[i.id]?.max_value ?? ''} onChange={(e) => setDraft((d) => ({ ...d, [i.id]: { ...d[i.id], max_value: e.target.value } }))} />
+                    <input type="number" step="any" disabled={!can('settings.quality_items', 'edit')} style={{ width: 70 }} value={draft[i.id]?.max_value ?? ''} onChange={(e) => setDraft((d) => ({ ...d, [i.id]: { ...d[i.id], max_value: e.target.value } }))} />
                   </span>
                 </div>
                 <div className="setting-card-row">
                   <span>필수</span>
-                  <input type="checkbox" checked={!!i.is_required} onChange={() => toggleRequired(i)} />
+                  <input type="checkbox" disabled={!can('settings.quality_items', 'edit')} checked={!!i.is_required} onChange={() => toggleRequired(i)} />
                 </div>
               </>
             )}
             {status[i.id] && <div className="hint-text" style={{ color: status[i.id] === 'error' ? 'var(--danger)' : undefined }}>{statusText(i.id)}</div>}
             <div className="mat-card-actions">
-              {i.data_type === 'number' && <button className="btn-ghost" onClick={() => applyRange(i)}>적용</button>}
-              <button className="btn-ghost" onClick={() => toggleActive(i)}>{i.is_active ? '중지' : '재사용'}</button>
+              {i.data_type === 'number' && can('settings.quality_items', 'edit') && <button className="btn-ghost" onClick={() => applyRange(i)}>적용</button>}
+              {can('settings.quality_items', 'edit') && <button className="btn-ghost" onClick={() => toggleActive(i)}>{i.is_active ? '중지' : '재사용'}</button>}
             </div>
           </div>
         ))}
@@ -818,7 +785,7 @@ function QualityItemsPanel() {
   );
 }
 
-function SimilarityPanel() {
+function SimilarityPanel({ can }) {
   const [list, setList] = useState([]);
   const [draft, setDraft] = useState({}); // id -> { weight, min_value, max_value } (적용 전까지 로컬 초안)
   const [status, setStatus] = useState({});
@@ -894,17 +861,17 @@ function SimilarityPanel() {
                 <td>{s.label}</td>
                 <td>{s.unit}</td>
                 <td style={{ width: 80 }}>
-                  <input type="number" step="0.1" value={draft[s.id]?.weight ?? ''} onChange={(e) => setDraft((d) => ({ ...d, [s.id]: { ...d[s.id], weight: e.target.value } }))} />
+                  <input type="number" step="0.1" disabled={!can('settings.similarity', 'edit')} value={draft[s.id]?.weight ?? ''} onChange={(e) => setDraft((d) => ({ ...d, [s.id]: { ...d[s.id], weight: e.target.value } }))} />
                 </td>
                 <td>
                   <span style={{ display: 'flex', gap: 4, alignItems: 'center' }}>
-                    <input type="number" step="any" style={{ width: 70 }} value={draft[s.id]?.min_value ?? ''} onChange={(e) => setDraft((d) => ({ ...d, [s.id]: { ...d[s.id], min_value: e.target.value } }))} />
+                    <input type="number" step="any" disabled={!can('settings.similarity', 'edit')} style={{ width: 70 }} value={draft[s.id]?.min_value ?? ''} onChange={(e) => setDraft((d) => ({ ...d, [s.id]: { ...d[s.id], min_value: e.target.value } }))} />
                     ~
-                    <input type="number" step="any" style={{ width: 70 }} value={draft[s.id]?.max_value ?? ''} onChange={(e) => setDraft((d) => ({ ...d, [s.id]: { ...d[s.id], max_value: e.target.value } }))} />
-                    <button className="btn-ghost" style={{ padding: '4px 8px', fontSize: 12 }} onClick={() => applyRow(s)}>적용</button>
+                    <input type="number" step="any" disabled={!can('settings.similarity', 'edit')} style={{ width: 70 }} value={draft[s.id]?.max_value ?? ''} onChange={(e) => setDraft((d) => ({ ...d, [s.id]: { ...d[s.id], max_value: e.target.value } }))} />
+                    {can('settings.similarity', 'edit') && <button className="btn-ghost" style={{ padding: '4px 8px', fontSize: 12 }} onClick={() => applyRow(s)}>적용</button>}
                   </span>
                 </td>
-                <td><input type="checkbox" checked={!!s.is_enabled} onChange={() => toggleEnabled(s)} /></td>
+                <td><input type="checkbox" disabled={!can('settings.similarity', 'edit')} checked={!!s.is_enabled} onChange={() => toggleEnabled(s)} /></td>
                 <td style={{ fontSize: 12, color: status[s.id] === 'error' ? 'var(--danger)' : 'var(--text-muted)' }}>{statusText(s.id)}</td>
               </tr>
             ))}
@@ -917,43 +884,47 @@ function SimilarityPanel() {
             <div className="setting-card-title">
               <span>{s.label} {s.unit ? `(${s.unit})` : ''}</span>
               <label style={{ display: 'flex', alignItems: 'center', gap: 4, margin: 0 }}>
-                <input type="checkbox" checked={!!s.is_enabled} onChange={() => toggleEnabled(s)} /> 사용
+                <input type="checkbox" disabled={!can('settings.similarity', 'edit')} checked={!!s.is_enabled} onChange={() => toggleEnabled(s)} /> 사용
               </label>
             </div>
             <div className="setting-card-row">
               <span>중요도</span>
-              <input type="number" step="0.1" style={{ width: 70 }} value={draft[s.id]?.weight ?? ''} onChange={(e) => setDraft((d) => ({ ...d, [s.id]: { ...d[s.id], weight: e.target.value } }))} />
+              <input type="number" step="0.1" disabled={!can('settings.similarity', 'edit')} style={{ width: 70 }} value={draft[s.id]?.weight ?? ''} onChange={(e) => setDraft((d) => ({ ...d, [s.id]: { ...d[s.id], weight: e.target.value } }))} />
             </div>
             <div className="setting-card-row">
               <span>허용범위</span>
               <span style={{ display: 'flex', gap: 4 }}>
-                <input type="number" step="any" style={{ width: 64 }} value={draft[s.id]?.min_value ?? ''} onChange={(e) => setDraft((d) => ({ ...d, [s.id]: { ...d[s.id], min_value: e.target.value } }))} />
+                <input type="number" step="any" disabled={!can('settings.similarity', 'edit')} style={{ width: 64 }} value={draft[s.id]?.min_value ?? ''} onChange={(e) => setDraft((d) => ({ ...d, [s.id]: { ...d[s.id], min_value: e.target.value } }))} />
                 ~
-                <input type="number" step="any" style={{ width: 64 }} value={draft[s.id]?.max_value ?? ''} onChange={(e) => setDraft((d) => ({ ...d, [s.id]: { ...d[s.id], max_value: e.target.value } }))} />
+                <input type="number" step="any" disabled={!can('settings.similarity', 'edit')} style={{ width: 64 }} value={draft[s.id]?.max_value ?? ''} onChange={(e) => setDraft((d) => ({ ...d, [s.id]: { ...d[s.id], max_value: e.target.value } }))} />
               </span>
             </div>
             {status[s.id] && <div className="hint-text" style={{ color: status[s.id] === 'error' ? 'var(--danger)' : undefined }}>{statusText(s.id)}</div>}
             <div className="mat-card-actions">
-              <button className="btn-ghost" onClick={() => applyRow(s)}>적용</button>
+              {can('settings.similarity', 'edit') && <button className="btn-ghost" onClick={() => applyRow(s)}>적용</button>}
             </div>
           </div>
         ))}
       </div>
 
-      <label style={{ marginTop: 16, display: 'block' }}>새 변수 추가</label>
-      <div className="grid grid-3">
-        <div className="field"><label>키 (영문, 내부 식별자)</label><input value={form.variable_key} onChange={(e) => setForm((f) => ({ ...f, variable_key: e.target.value }))} placeholder="예: mold_pressure" /></div>
-        <div className="field"><label>변수명</label><input value={form.label} onChange={(e) => setForm((f) => ({ ...f, label: e.target.value }))} /></div>
-        <div className="field"><label>단위</label><input value={form.unit} onChange={(e) => setForm((f) => ({ ...f, unit: e.target.value }))} /></div>
-        <div className="field"><label>최소값</label><input type="number" step="any" value={form.min_value} onChange={(e) => setForm((f) => ({ ...f, min_value: e.target.value }))} /></div>
-        <div className="field"><label>최대값</label><input type="number" step="any" value={form.max_value} onChange={(e) => setForm((f) => ({ ...f, max_value: e.target.value }))} /></div>
-      </div>
-      <button className="btn-primary" onClick={add}>추가</button>
+      {can('settings.similarity', 'create') && (
+        <>
+          <label style={{ marginTop: 16, display: 'block' }}>새 변수 추가</label>
+          <div className="grid grid-3">
+            <div className="field"><label>키 (영문, 내부 식별자)</label><input value={form.variable_key} onChange={(e) => setForm((f) => ({ ...f, variable_key: e.target.value }))} placeholder="예: mold_pressure" /></div>
+            <div className="field"><label>변수명</label><input value={form.label} onChange={(e) => setForm((f) => ({ ...f, label: e.target.value }))} /></div>
+            <div className="field"><label>단위</label><input value={form.unit} onChange={(e) => setForm((f) => ({ ...f, unit: e.target.value }))} /></div>
+            <div className="field"><label>최소값</label><input type="number" step="any" value={form.min_value} onChange={(e) => setForm((f) => ({ ...f, min_value: e.target.value }))} /></div>
+            <div className="field"><label>최대값</label><input type="number" step="any" value={form.max_value} onChange={(e) => setForm((f) => ({ ...f, max_value: e.target.value }))} /></div>
+          </div>
+          <button className="btn-primary" onClick={add}>추가</button>
+        </>
+      )}
     </div>
   );
 }
 
-function DefectTypesPanel() {
+function DefectTypesPanel({ can }) {
   const [list, setList] = useState([]);
   const [label, setLabel] = useState('');
   const [error, setError] = useState('');
@@ -981,13 +952,15 @@ function DefectTypesPanel() {
   return (
     <div className="card">
       {error && <div className="error-text">{error}</div>}
-      <div className="field" style={{ maxWidth: 300 }}>
-        <label>불량유형명</label>
-        <div style={{ display: 'flex', gap: 6 }}>
-          <input value={label} onChange={(e) => setLabel(e.target.value)} />
-          <button className="btn-primary" onClick={add}>추가</button>
+      {can('settings.defect_types', 'create') && (
+        <div className="field" style={{ maxWidth: 300 }}>
+          <label>불량유형명</label>
+          <div style={{ display: 'flex', gap: 6 }}>
+            <input value={label} onChange={(e) => setLabel(e.target.value)} />
+            <button className="btn-primary" onClick={add}>추가</button>
+          </div>
         </div>
-      </div>
+      )}
       <div className="desktop-only-table">
         <table style={{ marginTop: 16 }}>
           <thead><tr><th>불량유형</th><th>상태</th><th></th></tr></thead>
@@ -996,7 +969,7 @@ function DefectTypesPanel() {
               <tr key={t.id}>
                 <td>{t.label}</td>
                 <td><span className={`badge ${t.is_active ? 'badge-ok' : ''}`}>{t.is_active ? '사용' : '중지'}</span></td>
-                <td><button className="btn-ghost" onClick={() => toggleActive(t)}>{t.is_active ? '중지' : '재사용'}</button></td>
+                <td>{can('settings.defect_types', 'edit') && <button className="btn-ghost" onClick={() => toggleActive(t)}>{t.is_active ? '중지' : '재사용'}</button>}</td>
               </tr>
             ))}
           </tbody>
@@ -1010,7 +983,7 @@ function DefectTypesPanel() {
               <span className={`badge ${t.is_active ? 'badge-ok' : ''}`}>{t.is_active ? '사용' : '중지'}</span>
             </div>
             <div className="mat-card-actions">
-              <button className="btn-ghost" onClick={() => toggleActive(t)}>{t.is_active ? '중지' : '재사용'}</button>
+              {can('settings.defect_types', 'edit') && <button className="btn-ghost" onClick={() => toggleActive(t)}>{t.is_active ? '중지' : '재사용'}</button>}
             </div>
           </div>
         ))}
@@ -1019,7 +992,7 @@ function DefectTypesPanel() {
   );
 }
 
-function FoamSizePanel() {
+function FoamSizePanel({ can }) {
   const [sizes, setSizes] = useState([]);
   const [draft, setDraft] = useState({}); // size -> { width_cm, depth_cm } 편집 초안(적용 전까지 서버로 안 보냄)
   const [status, setStatus] = useState({});
@@ -1090,11 +1063,11 @@ function FoamSizePanel() {
             {sizes.map((s) => (
               <tr key={s.size}>
                 <td>{s.size}</td>
-                <td><input type="number" step="any" style={{ width: 80 }} value={draft[s.size]?.width_cm ?? ''} onChange={(e) => setDraft((d) => ({ ...d, [s.size]: { ...d[s.size], width_cm: e.target.value } }))} /></td>
-                <td><input type="number" step="any" style={{ width: 80 }} value={draft[s.size]?.depth_cm ?? ''} onChange={(e) => setDraft((d) => ({ ...d, [s.size]: { ...d[s.size], depth_cm: e.target.value } }))} /></td>
+                <td><input type="number" step="any" disabled={!can('settings.foam_size', 'edit')} style={{ width: 80 }} value={draft[s.size]?.width_cm ?? ''} onChange={(e) => setDraft((d) => ({ ...d, [s.size]: { ...d[s.size], width_cm: e.target.value } }))} /></td>
+                <td><input type="number" step="any" disabled={!can('settings.foam_size', 'edit')} style={{ width: 80 }} value={draft[s.size]?.depth_cm ?? ''} onChange={(e) => setDraft((d) => ({ ...d, [s.size]: { ...d[s.size], depth_cm: e.target.value } }))} /></td>
                 <td style={{ fontSize: 12, color: status[s.size] === 'error' ? 'var(--danger)' : 'var(--text-muted)' }}>
                   {statusText(s.size)}
-                  <button className="btn-ghost" style={{ marginLeft: 6, padding: '4px 8px', fontSize: 12 }} onClick={() => applySize(s.size)}>적용</button>
+                  {can('settings.foam_size', 'edit') && <button className="btn-ghost" style={{ marginLeft: 6, padding: '4px 8px', fontSize: 12 }} onClick={() => applySize(s.size)}>적용</button>}
                 </td>
               </tr>
             ))}
@@ -1105,10 +1078,10 @@ function FoamSizePanel() {
         {sizes.map((s) => (
           <div className="setting-card" key={s.size}>
             <div className="setting-card-title"><span>{s.size}</span></div>
-            <div className="setting-card-row"><span>가로(cm)</span><input type="number" step="any" style={{ width: 80 }} value={draft[s.size]?.width_cm ?? ''} onChange={(e) => setDraft((d) => ({ ...d, [s.size]: { ...d[s.size], width_cm: e.target.value } }))} /></div>
-            <div className="setting-card-row"><span>세로(cm)</span><input type="number" step="any" style={{ width: 80 }} value={draft[s.size]?.depth_cm ?? ''} onChange={(e) => setDraft((d) => ({ ...d, [s.size]: { ...d[s.size], depth_cm: e.target.value } }))} /></div>
+            <div className="setting-card-row"><span>가로(cm)</span><input type="number" step="any" disabled={!can('settings.foam_size', 'edit')} style={{ width: 80 }} value={draft[s.size]?.width_cm ?? ''} onChange={(e) => setDraft((d) => ({ ...d, [s.size]: { ...d[s.size], width_cm: e.target.value } }))} /></div>
+            <div className="setting-card-row"><span>세로(cm)</span><input type="number" step="any" disabled={!can('settings.foam_size', 'edit')} style={{ width: 80 }} value={draft[s.size]?.depth_cm ?? ''} onChange={(e) => setDraft((d) => ({ ...d, [s.size]: { ...d[s.size], depth_cm: e.target.value } }))} /></div>
             {status[s.size] && <div className="hint-text" style={{ color: status[s.size] === 'error' ? 'var(--danger)' : undefined }}>{statusText(s.size)}</div>}
-            <div className="mat-card-actions"><button className="btn-ghost" onClick={() => applySize(s.size)}>적용</button></div>
+            {can('settings.foam_size', 'edit') && <div className="mat-card-actions"><button className="btn-ghost" onClick={() => applySize(s.size)}>적용</button></div>}
           </div>
         ))}
       </div>
@@ -1123,7 +1096,7 @@ function FoamSizePanel() {
             {corrections.map((c) => (
               <tr key={c.id}>
                 <td>{c.product_type}</td><td>{c.size}</td><td>{c.factor}</td><td>{c.measured_at || '-'}</td><td>{c.note || '-'}</td>
-                <td><button className="btn-danger" onClick={() => removeCorrection(c.id)}>삭제</button></td>
+                <td>{can('settings.foam_size', 'delete') && <button className="btn-danger" onClick={() => removeCorrection(c.id)}>삭제</button>}</td>
               </tr>
             ))}
           </tbody>
@@ -1136,30 +1109,34 @@ function FoamSizePanel() {
             <div className="setting-card-row"><span>보정계수</span><span>{c.factor}</span></div>
             <div className="setting-card-row"><span>측정일</span><span>{c.measured_at || '-'}</span></div>
             <div className="setting-card-row"><span>메모</span><span>{c.note || '-'}</span></div>
-            <div className="mat-card-actions"><button className="btn-danger" onClick={() => removeCorrection(c.id)}>삭제</button></div>
+            {can('settings.foam_size', 'delete') && <div className="mat-card-actions"><button className="btn-danger" onClick={() => removeCorrection(c.id)}>삭제</button></div>}
           </div>
         ))}
       </div>
 
-      <label style={{ marginTop: 16, display: 'block' }}>보정계수 추가/수정 (같은 제품구분·사이즈로 저장하면 덮어씁니다)</label>
-      <div className="grid grid-3">
-        <div className="field"><label>제품구분</label><input value={corrForm.product_type} onChange={(e) => setCorrForm((f) => ({ ...f, product_type: e.target.value }))} /></div>
-        <div className="field">
-          <label>사이즈</label>
-          <select value={corrForm.size} onChange={(e) => setCorrForm((f) => ({ ...f, size: e.target.value }))}>
-            {sizes.map((s) => <option key={s.size} value={s.size}>{s.size}</option>)}
-          </select>
-        </div>
-        <div className="field"><label>보정계수</label><input type="number" step="any" value={corrForm.factor} onChange={(e) => setCorrForm((f) => ({ ...f, factor: e.target.value }))} /></div>
-        <div className="field"><label>측정일</label><input type="date" value={corrForm.measured_at} onChange={(e) => setCorrForm((f) => ({ ...f, measured_at: e.target.value }))} /></div>
-        <div className="field" style={{ gridColumn: '1 / -1' }}><label>메모</label><input value={corrForm.note} onChange={(e) => setCorrForm((f) => ({ ...f, note: e.target.value }))} /></div>
-      </div>
-      <button className="btn-primary" onClick={addCorrection}>저장</button>
+      {can('settings.foam_size', 'edit') && (
+        <>
+          <label style={{ marginTop: 16, display: 'block' }}>보정계수 추가/수정 (같은 제품구분·사이즈로 저장하면 덮어씁니다)</label>
+          <div className="grid grid-3">
+            <div className="field"><label>제품구분</label><input value={corrForm.product_type} onChange={(e) => setCorrForm((f) => ({ ...f, product_type: e.target.value }))} /></div>
+            <div className="field">
+              <label>사이즈</label>
+              <select value={corrForm.size} onChange={(e) => setCorrForm((f) => ({ ...f, size: e.target.value }))}>
+                {sizes.map((s) => <option key={s.size} value={s.size}>{s.size}</option>)}
+              </select>
+            </div>
+            <div className="field"><label>보정계수</label><input type="number" step="any" value={corrForm.factor} onChange={(e) => setCorrForm((f) => ({ ...f, factor: e.target.value }))} /></div>
+            <div className="field"><label>측정일</label><input type="date" value={corrForm.measured_at} onChange={(e) => setCorrForm((f) => ({ ...f, measured_at: e.target.value }))} /></div>
+            <div className="field" style={{ gridColumn: '1 / -1' }}><label>메모</label><input value={corrForm.note} onChange={(e) => setCorrForm((f) => ({ ...f, note: e.target.value }))} /></div>
+          </div>
+          <button className="btn-primary" onClick={addCorrection}>저장</button>
+        </>
+      )}
     </div>
   );
 }
 
-function QualitySpecsPanel() {
+function QualitySpecsPanel({ can }) {
   const [items, setItems] = useState([]); // 숫자형 품질검사 항목(밀도·경도 등) - 여기서 제품별 규격을 등록할 대상
   const [specs, setSpecs] = useState([]);
   const [form, setForm] = useState({ product_type: '', item_key: 'density', min_value: '', max_value: '' });
@@ -1210,7 +1187,7 @@ function QualitySpecsPanel() {
               <tr key={s.id}>
                 <td>{s.product_type}</td><td>{itemLabel(s.item_key)}</td>
                 <td>{s.min_value ?? '-'} ~ {s.max_value ?? '-'}</td>
-                <td><button className="btn-danger" onClick={() => removeSpec(s.id)}>삭제</button></td>
+                <td>{can('settings.quality_specs', 'delete') && <button className="btn-danger" onClick={() => removeSpec(s.id)}>삭제</button>}</td>
               </tr>
             ))}
           </tbody>
@@ -1221,31 +1198,35 @@ function QualitySpecsPanel() {
           <div className="setting-card" key={s.id}>
             <div className="setting-card-title"><span>{s.product_type} · {itemLabel(s.item_key)}</span></div>
             <div className="setting-card-row"><span>승인 규격</span><span>{s.min_value ?? '-'} ~ {s.max_value ?? '-'}</span></div>
-            <div className="mat-card-actions"><button className="btn-danger" onClick={() => removeSpec(s.id)}>삭제</button></div>
+            {can('settings.quality_specs', 'delete') && <div className="mat-card-actions"><button className="btn-danger" onClick={() => removeSpec(s.id)}>삭제</button></div>}
           </div>
         ))}
       </div>
 
-      <label style={{ marginTop: 16, display: 'block' }}>승인 규격 추가/수정 (같은 제품구분·항목으로 저장하면 덮어씁니다)</label>
-      <div className="grid grid-3">
-        <div className="field"><label>제품구분</label><input value={form.product_type} onChange={(e) => setForm((f) => ({ ...f, product_type: e.target.value }))} /></div>
-        <div className="field">
-          <label>항목</label>
-          <select value={form.item_key} onChange={(e) => setForm((f) => ({ ...f, item_key: e.target.value }))}>
-            {items.map((i) => <option key={i.key} value={i.key}>{i.label}</option>)}
-          </select>
-        </div>
-        <div className="field"><label>최소값</label><input type="number" step="any" value={form.min_value} onChange={(e) => setForm((f) => ({ ...f, min_value: e.target.value }))} /></div>
-        <div className="field"><label>최대값</label><input type="number" step="any" value={form.max_value} onChange={(e) => setForm((f) => ({ ...f, max_value: e.target.value }))} /></div>
-      </div>
-      <button className="btn-primary" onClick={addSpec}>저장</button>
+      {can('settings.quality_specs', 'edit') && (
+        <>
+          <label style={{ marginTop: 16, display: 'block' }}>승인 규격 추가/수정 (같은 제품구분·항목으로 저장하면 덮어씁니다)</label>
+          <div className="grid grid-3">
+            <div className="field"><label>제품구분</label><input value={form.product_type} onChange={(e) => setForm((f) => ({ ...f, product_type: e.target.value }))} /></div>
+            <div className="field">
+              <label>항목</label>
+              <select value={form.item_key} onChange={(e) => setForm((f) => ({ ...f, item_key: e.target.value }))}>
+                {items.map((i) => <option key={i.key} value={i.key}>{i.label}</option>)}
+              </select>
+            </div>
+            <div className="field"><label>최소값</label><input type="number" step="any" value={form.min_value} onChange={(e) => setForm((f) => ({ ...f, min_value: e.target.value }))} /></div>
+            <div className="field"><label>최대값</label><input type="number" step="any" value={form.max_value} onChange={(e) => setForm((f) => ({ ...f, max_value: e.target.value }))} /></div>
+          </div>
+          <button className="btn-primary" onClick={addSpec}>저장</button>
+        </>
+      )}
     </div>
   );
 }
 
 // [배합표] 레시피 ↔ 기본 위치(제품/계절) 매핑 - 이름 문자열로 추정하지 않고 여기서 명시적으로 등록한 것만
 // [블럭 배합 계산] 확정 후 '기본 위치 제안'에 쓰인다. 레시피 하나는 위치 하나에만 매핑된다(재등록 시 덮어씀).
-function RecipeBoardMappingPanel() {
+function RecipeBoardMappingPanel({ can }) {
   const [recipes, setRecipes] = useState([]);
   const [mappings, setMappings] = useState([]);
   const [form, setForm] = useState({ recipe_id: '', product_key: BOARD_PRODUCTS[0], season: BOARD_SEASONS[0] });
@@ -1284,7 +1265,7 @@ function RecipeBoardMappingPanel() {
             {mappings.map((m) => (
               <tr key={m.id}>
                 <td>{m.recipe_name}</td><td>{m.product_key}</td><td>{m.season}</td>
-                <td><button className="btn-danger" onClick={() => removeMapping(m.id)}>삭제</button></td>
+                <td>{can('settings.board_mapping', 'delete') && <button className="btn-danger" onClick={() => removeMapping(m.id)}>삭제</button>}</td>
               </tr>
             ))}
           </tbody>
@@ -1295,41 +1276,45 @@ function RecipeBoardMappingPanel() {
           <div className="setting-card" key={m.id}>
             <div className="setting-card-title"><span>{m.recipe_name}</span></div>
             <div className="setting-card-row"><span>위치</span><span>{m.product_key} · {m.season}</span></div>
-            <div className="mat-card-actions"><button className="btn-danger" onClick={() => removeMapping(m.id)}>삭제</button></div>
+            {can('settings.board_mapping', 'delete') && <div className="mat-card-actions"><button className="btn-danger" onClick={() => removeMapping(m.id)}>삭제</button></div>}
           </div>
         ))}
       </div>
 
-      <label style={{ marginTop: 16, display: 'block' }}>매핑 추가/수정 (같은 레시피로 다시 저장하면 위치를 덮어씁니다)</label>
-      <div className="grid grid-3">
-        <div className="field">
-          <label>레시피</label>
-          <select value={form.recipe_id} onChange={(e) => setForm((f) => ({ ...f, recipe_id: e.target.value }))}>
-            <option value="">선택하세요</option>
-            {recipes.map((r) => <option key={r.id} value={r.id}>{r.name}</option>)}
-          </select>
-        </div>
-        <div className="field">
-          <label>제품(행)</label>
-          <select value={form.product_key} onChange={(e) => setForm((f) => ({ ...f, product_key: e.target.value }))}>
-            {BOARD_PRODUCTS.map((p) => <option key={p} value={p}>{p}</option>)}
-          </select>
-        </div>
-        <div className="field">
-          <label>계절(열)</label>
-          <select value={form.season} onChange={(e) => setForm((f) => ({ ...f, season: e.target.value }))}>
-            {BOARD_SEASONS.map((s) => <option key={s} value={s}>{s}</option>)}
-          </select>
-        </div>
-      </div>
-      <button className="btn-primary" onClick={addMapping}>저장</button>
+      {can('settings.board_mapping', 'edit') && (
+        <>
+          <label style={{ marginTop: 16, display: 'block' }}>매핑 추가/수정 (같은 레시피로 다시 저장하면 위치를 덮어씁니다)</label>
+          <div className="grid grid-3">
+            <div className="field">
+              <label>레시피</label>
+              <select value={form.recipe_id} onChange={(e) => setForm((f) => ({ ...f, recipe_id: e.target.value }))}>
+                <option value="">선택하세요</option>
+                {recipes.map((r) => <option key={r.id} value={r.id}>{r.name}</option>)}
+              </select>
+            </div>
+            <div className="field">
+              <label>제품(행)</label>
+              <select value={form.product_key} onChange={(e) => setForm((f) => ({ ...f, product_key: e.target.value }))}>
+                {BOARD_PRODUCTS.map((p) => <option key={p} value={p}>{p}</option>)}
+              </select>
+            </div>
+            <div className="field">
+              <label>계절(열)</label>
+              <select value={form.season} onChange={(e) => setForm((f) => ({ ...f, season: e.target.value }))}>
+                {BOARD_SEASONS.map((s) => <option key={s} value={s}>{s}</option>)}
+              </select>
+            </div>
+          </div>
+          <button className="btn-primary" onClick={addMapping}>저장</button>
+        </>
+      )}
     </div>
   );
 }
 
 // [온습도 조회 장소] - 관리자 설정 전용. 여기서만 좌표/Plus Code를 그대로 보여준다(다른 화면·API는 좌표를
 // 절대 포함하지 않는다). 이전 값의 이력은 따로 두지 않고 저장할 때마다 덮어쓴다.
-function WeatherLocationPanel() {
+function WeatherLocationPanel({ can }) {
   const [form, setForm] = useState({ name: '', input_type: 'latlon', plus_code: '', latitude: '', longitude: '', timezone: 'Asia/Seoul' });
   const [configured, setConfigured] = useState(false);
   const [loading, setLoading] = useState(true);
@@ -1394,7 +1379,7 @@ function WeatherLocationPanel() {
       {error && <div className="error-text">{error}</div>}
       {saved && !error && <p className="hint-text" style={{ color: 'var(--ok)' }}>저장되었습니다.</p>}
 
-      <div className="field"><label>장소명(관리용 메모)</label><input value={form.name} onChange={(e) => setForm((f) => ({ ...f, name: e.target.value }))} placeholder="예: 공장" /></div>
+      <div className="field"><label>장소명(관리용 메모)</label><input disabled={!can('settings.weather_location', 'edit')} value={form.name} onChange={(e) => setForm((f) => ({ ...f, name: e.target.value }))} placeholder="예: 공장" /></div>
 
       <div className="toolbar" style={{ marginBottom: 8 }}>
         <button className={`btn-ghost${form.input_type === 'latlon' ? ' active' : ''}`} onClick={() => setForm((f) => ({ ...f, input_type: 'latlon' }))}>위도·경도로 입력</button>
@@ -1404,25 +1389,363 @@ function WeatherLocationPanel() {
       {form.input_type === 'plus_code' ? (
         <div className="field">
           <label>Plus Code (전체 코드, 예: 8Q7XJQ8X+2V)</label>
-          <input value={form.plus_code} onChange={(e) => setForm((f) => ({ ...f, plus_code: e.target.value }))} placeholder="축약형(지역 접두부 없는 코드)은 지원하지 않습니다" />
+          <input disabled={!can('settings.weather_location', 'edit')} value={form.plus_code} onChange={(e) => setForm((f) => ({ ...f, plus_code: e.target.value }))} placeholder="축약형(지역 접두부 없는 코드)은 지원하지 않습니다" />
         </div>
       ) : (
         <div className="grid grid-2">
-          <div className="field"><label>위도</label><input type="number" step="any" value={form.latitude} onChange={(e) => setForm((f) => ({ ...f, latitude: e.target.value }))} /></div>
-          <div className="field"><label>경도</label><input type="number" step="any" value={form.longitude} onChange={(e) => setForm((f) => ({ ...f, longitude: e.target.value }))} /></div>
+          <div className="field"><label>위도</label><input type="number" step="any" disabled={!can('settings.weather_location', 'edit')} value={form.latitude} onChange={(e) => setForm((f) => ({ ...f, latitude: e.target.value }))} /></div>
+          <div className="field"><label>경도</label><input type="number" step="any" disabled={!can('settings.weather_location', 'edit')} value={form.longitude} onChange={(e) => setForm((f) => ({ ...f, longitude: e.target.value }))} /></div>
         </div>
       )}
 
       <div className="field">
         <label>시간대</label>
-        <input value={form.timezone} onChange={(e) => setForm((f) => ({ ...f, timezone: e.target.value }))} placeholder="Asia/Seoul" />
+        <input disabled={!can('settings.weather_location', 'edit')} value={form.timezone} onChange={(e) => setForm((f) => ({ ...f, timezone: e.target.value }))} placeholder="Asia/Seoul" />
         <p className="hint-text" style={{ marginTop: 2 }}>발포 시각을 이 시간대 기준으로 해석해 날씨를 조회합니다. 기본값 Asia/Seoul.</p>
       </div>
 
       <div style={{ display: 'flex', gap: 8 }}>
-        <button className="btn-primary" onClick={save} disabled={saving}>{saving ? '저장 중…' : '저장'}</button>
-        {configured && <button className="btn-ghost" onClick={unset} disabled={saving}>미설정으로 되돌리기</button>}
+        {can('settings.weather_location', 'edit') && <button className="btn-primary" onClick={save} disabled={saving}>{saving ? '저장 중…' : '저장'}</button>}
+        {configured && can('settings.weather_location', 'delete') && <button className="btn-ghost" onClick={unset} disabled={saving}>미설정으로 되돌리기</button>}
       </div>
+    </div>
+  );
+}
+
+// 최종 관리자만 보이는 탭(TABS의 perm: 'users'가 can('users','view')로 걸러짐) - 계정 생성·수정·권한·
+// 비활성화·영구삭제를 모두 다룬다. 서버가 '마지막 활성 최종 관리자'는 비활성화/권한해제/삭제를 막는다.
+function UsersPanel() {
+  const { can } = useAuth();
+  const [list, setList] = useState([]);
+  const [error, setError] = useState('');
+  const [form, setForm] = useState({ username: '', name: '', department: '', initial_password: '' });
+  const [creating, setCreating] = useState(false);
+  const [editingUser, setEditingUser] = useState(null); // { id, name, department, is_active, is_super_admin }
+  const [editError, setEditError] = useState('');
+  const [resetTarget, setResetTarget] = useState(null); // { id, username }
+  const [resetPassword, setResetPassword] = useState('');
+  const [resetError, setResetError] = useState('');
+  const [permUser, setPermUser] = useState(null); // 권한 수정 중인 사용자
+  const [permDraft, setPermDraft] = useState({}); // page_key -> { view, create, edit, delete, purge }
+  const [permError, setPermError] = useState('');
+  const [permSaving, setPermSaving] = useState(false);
+  const [confirmPurge, setConfirmPurge] = useState(null);
+
+  function load() { api.get('/users').then(setList).catch((e) => setError(e.message)); }
+  useEffect(load, []);
+
+  async function createUser() {
+    if (!form.username.trim() || !form.name.trim() || form.initial_password.length < 4) {
+      setError('아이디·이름을 입력하고 초기 비밀번호는 4자 이상으로 입력하세요.');
+      return;
+    }
+    setCreating(true);
+    try {
+      await api.post('/users', form);
+      setForm({ username: '', name: '', department: '', initial_password: '' });
+      setError('');
+      load();
+    } catch (e) { setError(e.message); } finally { setCreating(false); }
+  }
+
+  function openEdit(u) {
+    setEditError('');
+    setEditingUser({ id: u.id, name: u.name, department: u.department, is_active: u.is_active, is_super_admin: u.is_super_admin });
+  }
+
+  async function saveEdit() {
+    try {
+      await api.put(`/users/${editingUser.id}`, {
+        name: editingUser.name, department: editingUser.department,
+        is_active: editingUser.is_active, is_super_admin: editingUser.is_super_admin,
+      });
+      setEditingUser(null);
+      load();
+    } catch (e) { setEditError(e.message); }
+  }
+
+  async function submitReset() {
+    if (resetPassword.length < 4) { setResetError('초기 비밀번호를 4자 이상 입력하세요.'); return; }
+    try {
+      await api.put(`/users/${resetTarget.id}/reset-password`, { new_password: resetPassword });
+      setResetTarget(null); setResetPassword(''); setResetError('');
+    } catch (e) { setResetError(e.message); }
+  }
+
+  function openPermissions(u) {
+    setPermError('');
+    const byKey = Object.fromEntries(u.permissions.map((p) => [p.page_key, p]));
+    setPermDraft(Object.fromEntries(PAGE_KEYS.map((p) => [
+      p.key, byKey[p.key] || { view: false, create: false, edit: false, delete: false, purge: false },
+    ])));
+    setPermUser(u);
+  }
+
+  function togglePerm(pageKey, action) {
+    setPermDraft((d) => {
+      const row = { ...d[pageKey], [action]: !d[pageKey][action] };
+      if (action !== 'view' && row[action] && !row.view) row.view = true; // 하위 권한에는 열람 필요
+      return { ...d, [pageKey]: row };
+    });
+  }
+
+  async function savePermissions() {
+    setPermSaving(true);
+    setPermError('');
+    try {
+      const permissions = PAGE_KEYS.map((p) => ({ page_key: p.key, ...permDraft[p.key] }));
+      await api.put(`/users/${permUser.id}/permissions`, { permissions });
+      setPermUser(null);
+      load();
+    } catch (e) { setPermError(e.message); } finally { setPermSaving(false); }
+  }
+
+  async function purgeUser() {
+    const u = confirmPurge;
+    setConfirmPurge(null);
+    try { await api.del(`/users/${u.id}`); load(); } catch (e) { setError(e.message); }
+  }
+
+  return (
+    <div>
+      {error && <div className="error-text">{error}</div>}
+
+      {can('users', 'create') && (
+        <div className="card">
+          <div className="section-title" style={{ marginTop: 0 }}>계정 생성</div>
+          <p className="hint-text" style={{ marginTop: -4 }}>생성 즉시 '최초 로그인'이 강제되어, 발급한 초기 비밀번호로 처음 들어오면 바로 새 비밀번호로 바꿔야 합니다.</p>
+          <div className="grid grid-3">
+            <div className="field"><label>아이디</label><input value={form.username} onChange={(e) => setForm((f) => ({ ...f, username: e.target.value }))} /></div>
+            <div className="field"><label>이름</label><input value={form.name} onChange={(e) => setForm((f) => ({ ...f, name: e.target.value }))} /></div>
+            <div className="field"><label>소속</label><input value={form.department} onChange={(e) => setForm((f) => ({ ...f, department: e.target.value }))} /></div>
+            <div className="field"><label>초기 비밀번호</label><input type="password" autoComplete="off" value={form.initial_password} onChange={(e) => setForm((f) => ({ ...f, initial_password: e.target.value }))} /></div>
+          </div>
+          <button className="btn-primary" onClick={createUser} disabled={creating}>{creating ? '생성 중…' : '계정 생성'}</button>
+        </div>
+      )}
+
+      <div className="card">
+        <div className="section-title" style={{ marginTop: 0 }}>계정 목록</div>
+        <div className="desktop-only-table">
+          <table>
+            <thead><tr><th>아이디</th><th>이름</th><th>소속</th><th>상태</th><th>최종관리자</th><th></th></tr></thead>
+            <tbody>
+              {list.map((u) => (
+                <tr key={u.id}>
+                  <td>{u.username}</td><td>{u.name || '-'}</td><td>{u.department || '-'}</td>
+                  <td><span className={`badge ${u.is_active ? 'badge-ok' : ''}`}>{u.is_active ? '활성' : '비활성'}</span></td>
+                  <td>{u.is_super_admin ? 'O' : '-'}</td>
+                  <td style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
+                    <button className="btn-ghost" onClick={() => openEdit(u)}>수정</button>
+                    <button className="btn-ghost" onClick={() => openPermissions(u)}>권한</button>
+                    <button className="btn-ghost" onClick={() => setResetTarget({ id: u.id, username: u.username })}>비밀번호 초기화</button>
+                    {can('users', 'purge') && <button className="btn-danger" onClick={() => setConfirmPurge(u)}>최종 삭제</button>}
+                  </td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+        <div className="setting-cards">
+          {list.map((u) => (
+            <div className="setting-card" key={u.id}>
+              <div className="setting-card-title">
+                <span>{u.username} ({u.name || '-'})</span>
+                <span className={`badge ${u.is_active ? 'badge-ok' : ''}`}>{u.is_active ? '활성' : '비활성'}</span>
+              </div>
+              <div className="setting-card-row"><span>소속</span><span>{u.department || '-'}</span></div>
+              <div className="setting-card-row"><span>최종관리자</span><span>{u.is_super_admin ? 'O' : '-'}</span></div>
+              <div className="mat-card-actions">
+                <button className="btn-ghost" onClick={() => openEdit(u)}>수정</button>
+                <button className="btn-ghost" onClick={() => openPermissions(u)}>권한</button>
+                <button className="btn-ghost" onClick={() => setResetTarget({ id: u.id, username: u.username })}>비밀번호 초기화</button>
+                {can('users', 'purge') && <button className="btn-danger" onClick={() => setConfirmPurge(u)}>최종 삭제</button>}
+              </div>
+            </div>
+          ))}
+        </div>
+      </div>
+
+      {editingUser && (
+        <div className="modal-backdrop" onClick={() => setEditingUser(null)}>
+          <div className="modal" onClick={(e) => e.stopPropagation()} style={{ maxWidth: 420 }}>
+            <h2>계정 수정</h2>
+            {editError && <div className="error-text">{editError}</div>}
+            <div className="field"><label>이름</label><input value={editingUser.name} onChange={(e) => setEditingUser((u) => ({ ...u, name: e.target.value }))} /></div>
+            <div className="field"><label>소속</label><input value={editingUser.department} onChange={(e) => setEditingUser((u) => ({ ...u, department: e.target.value }))} /></div>
+            <label style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
+              <input type="checkbox" checked={!!editingUser.is_active} onChange={(e) => setEditingUser((u) => ({ ...u, is_active: e.target.checked }))} /> 활성 계정
+            </label>
+            <label style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
+              <input type="checkbox" checked={!!editingUser.is_super_admin} onChange={(e) => setEditingUser((u) => ({ ...u, is_super_admin: e.target.checked }))} /> 최종 관리자
+            </label>
+            <p className="hint-text">비활성화하면 이 계정의 로그인 세션은 다음 요청부터 즉시 거부됩니다. 마지막으로 남은 활성 최종 관리자는 비활성화하거나 관리자 권한을 해제할 수 없습니다.</p>
+            <div className="modal-actions">
+              <button className="btn-ghost" onClick={() => setEditingUser(null)}>취소</button>
+              <button className="btn-primary" onClick={saveEdit}>저장</button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {resetTarget && (
+        <div className="modal-backdrop" onClick={() => setResetTarget(null)}>
+          <div className="modal" onClick={(e) => e.stopPropagation()} style={{ maxWidth: 360 }}>
+            <h2>'{resetTarget.username}' 비밀번호 초기화</h2>
+            {resetError && <div className="error-text">{resetError}</div>}
+            <div className="field"><label>새 초기 비밀번호</label><input type="password" autoComplete="off" value={resetPassword} onChange={(e) => setResetPassword(e.target.value)} /></div>
+            <p className="hint-text">다음 로그인 시 비밀번호를 다시 바꾸도록 강제됩니다.</p>
+            <div className="modal-actions">
+              <button className="btn-ghost" onClick={() => setResetTarget(null)}>취소</button>
+              <button className="btn-primary" onClick={submitReset}>초기화</button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {permUser && (
+        <div className="modal-backdrop" onClick={() => setPermUser(null)}>
+          <div className="modal" onClick={(e) => e.stopPropagation()} style={{ maxWidth: 640 }}>
+            <h2>'{permUser.username}' 권한</h2>
+            {permError && <div className="error-text">{permError}</div>}
+            <div className="desktop-only-table">
+              <table>
+                <thead><tr><th>페이지</th><th>열람</th><th>기록</th><th>수정</th><th>삭제</th><th>최종 삭제</th></tr></thead>
+                <tbody>
+                  {PAGE_KEYS.map((p) => (
+                    <tr key={p.key}>
+                      <td>{p.label}</td>
+                      {['view', 'create', 'edit', 'delete'].map((action) => (
+                        <td key={action}><input type="checkbox" checked={!!permDraft[p.key]?.[action]} onChange={() => togglePerm(p.key, action)} /></td>
+                      ))}
+                      <td>{p.hasPurge ? <input type="checkbox" checked={!!permDraft[p.key]?.purge} onChange={() => togglePerm(p.key, 'purge')} /> : '-'}</td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+            <p className="hint-text">기록·수정·삭제·최종 삭제 중 하나라도 켜면 열람이 자동으로 함께 켜집니다.</p>
+            <div className="modal-actions">
+              <button className="btn-ghost" onClick={() => setPermUser(null)} disabled={permSaving}>취소</button>
+              <button className="btn-primary" onClick={savePermissions} disabled={permSaving}>{permSaving ? '저장 중…' : '저장'}</button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      <ConfirmDialog
+        open={!!confirmPurge}
+        title="계정 최종 삭제"
+        message={confirmPurge ? `'${confirmPurge.username}'(${confirmPurge.name || '-'}) 계정을 완전히 삭제합니다. 복구할 수 없으며, 이 계정이 남긴 변경 기록은 그대로 보존됩니다. 계속할까요?` : ''}
+        continueLabel="취소" discardLabel="최종 삭제"
+        onContinue={() => setConfirmPurge(null)}
+        onDiscard={purgeUser}
+      />
+    </div>
+  );
+}
+
+// 최종 관리자만 보이는 탭 - 조회만 가능하고(수정·삭제 불가), 사용자/기간/대상종류/작업종류로 검색한다.
+function AuditLogPanel() {
+  const [filters, setFilters] = useState({ user_id: '', from: '', to: '', target_type: '', action_type: '' });
+  const [rows, setRows] = useState([]);
+  const [error, setError] = useState('');
+  const [detail, setDetail] = useState(null);
+
+  function load() {
+    const params = new URLSearchParams();
+    if (filters.user_id) params.set('user_id', filters.user_id);
+    if (filters.from) params.set('from', filters.from);
+    if (filters.to) params.set('to', filters.to);
+    if (filters.target_type) params.set('target_type', filters.target_type);
+    if (filters.action_type) params.set('action_type', filters.action_type);
+    const qs = params.toString();
+    api.get(`/audit-log${qs ? `?${qs}` : ''}`).then(setRows).catch((e) => setError(e.message));
+  }
+  useEffect(load, []); // eslint-disable-line react-hooks/exhaustive-deps
+
+  async function openDetail(row) {
+    try { setDetail(await api.get(`/audit-log/${row.id}`)); } catch (e) { setError(e.message); }
+  }
+
+  function prettyJson(text) {
+    if (!text) return '-';
+    try { return JSON.stringify(JSON.parse(text), null, 2); } catch { return text; }
+  }
+
+  return (
+    <div>
+      <div className="card">
+        <div className="section-title" style={{ marginTop: 0 }}>변경 기록 검색</div>
+        <p className="hint-text" style={{ marginTop: -4 }}>이 화면에서는 로그를 수정·삭제할 수 없습니다(조회 전용). 최대 500건까지 표시됩니다.</p>
+        {error && <div className="error-text">{error}</div>}
+        <div className="grid grid-3">
+          <div className="field"><label>사용자 ID</label><input value={filters.user_id} onChange={(e) => setFilters((f) => ({ ...f, user_id: e.target.value }))} placeholder="숫자(계정 목록의 ID)" /></div>
+          <div className="field"><label>시작일</label><input type="date" value={filters.from} onChange={(e) => setFilters((f) => ({ ...f, from: e.target.value }))} /></div>
+          <div className="field"><label>종료일</label><input type="date" value={filters.to} onChange={(e) => setFilters((f) => ({ ...f, to: e.target.value }))} /></div>
+          <div className="field"><label>대상 종류</label><input value={filters.target_type} onChange={(e) => setFilters((f) => ({ ...f, target_type: e.target.value }))} placeholder="예: recipe, production, user" /></div>
+          <div className="field"><label>작업 종류</label><input value={filters.action_type} onChange={(e) => setFilters((f) => ({ ...f, action_type: e.target.value }))} placeholder="예: create, update, delete, purge" /></div>
+        </div>
+        <button className="btn-primary" onClick={load}>검색</button>
+      </div>
+
+      <div className="card">
+        {rows.length === 0 ? <p className="empty">조건에 맞는 변경 기록이 없습니다.</p> : (
+          <>
+            <div className="desktop-only-table">
+              <table>
+                <thead><tr><th>시간</th><th>사용자</th><th>대상</th><th>작업</th><th></th></tr></thead>
+                <tbody>
+                  {rows.map((r) => (
+                    <tr key={r.id}>
+                      <td>{formatKstDisplay(r.action_at)}</td>
+                      <td>{r.name_snapshot || r.username_snapshot || '-'}{r.department_snapshot ? ` (${r.department_snapshot})` : ''}</td>
+                      <td>{r.target_type}{r.target_id ? ` #${r.target_id}` : ''}</td>
+                      <td>{r.action_type}</td>
+                      <td><button className="btn-ghost" onClick={() => openDetail(r)}>상세</button></td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+            <div className="setting-cards">
+              {rows.map((r) => (
+                <div className="setting-card" key={r.id}>
+                  <div className="setting-card-title"><span>{r.target_type}{r.target_id ? ` #${r.target_id}` : ''} · {r.action_type}</span></div>
+                  <div className="setting-card-row"><span>시간</span><span>{formatKstDisplay(r.action_at)}</span></div>
+                  <div className="setting-card-row"><span>사용자</span><span>{r.name_snapshot || r.username_snapshot || '-'}</span></div>
+                  <div className="mat-card-actions"><button className="btn-ghost" onClick={() => openDetail(r)}>상세</button></div>
+                </div>
+              ))}
+            </div>
+          </>
+        )}
+      </div>
+
+      {detail && (
+        <div className="modal-backdrop" onClick={() => setDetail(null)}>
+          <div className="modal" onClick={(e) => e.stopPropagation()} style={{ maxWidth: 640 }}>
+            <h2>변경 기록 상세</h2>
+            <p style={{ fontSize: 13 }}>
+              {formatKstDisplay(detail.action_at)} · {detail.name_snapshot || detail.username_snapshot || '-'}{detail.department_snapshot ? ` (${detail.department_snapshot})` : ''} · {detail.target_type}{detail.target_id ? ` #${detail.target_id}` : ''} · {detail.action_type}
+            </p>
+            {detail.detail && <p className="hint-text">{detail.detail}</p>}
+            <div className="grid grid-2">
+              <div>
+                <label>변경 전</label>
+                <pre style={{ fontSize: 12, background: 'var(--surface-muted, #f5f5f5)', padding: 8, borderRadius: 6, overflow: 'auto', maxHeight: 300 }}>{prettyJson(detail.before_json)}</pre>
+              </div>
+              <div>
+                <label>변경 후</label>
+                <pre style={{ fontSize: 12, background: 'var(--surface-muted, #f5f5f5)', padding: 8, borderRadius: 6, overflow: 'auto', maxHeight: 300 }}>{prettyJson(detail.after_json)}</pre>
+              </div>
+            </div>
+            <div className="modal-actions">
+              <button className="btn-ghost" onClick={() => setDetail(null)}>닫기</button>
+            </div>
+          </div>
+        </div>
+      )}
     </div>
   );
 }

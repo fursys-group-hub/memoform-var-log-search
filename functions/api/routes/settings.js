@@ -2,17 +2,14 @@ import { Hono } from 'hono';
 import { validateField, validateNumber } from '../../../shared/validation.js';
 import { PRODUCT_KEYS as BOARD_PRODUCT_KEYS, SEASONS as BOARD_SEASONS } from './blendBoard.js';
 import { decodePlusCode } from '../../lib/plusCode.js';
-import { requireSettingsAuth } from '../../lib/auth.js';
+import { requireAuth, requirePermission, logAudit } from '../../lib/auth.js';
 
 const app = new Hono();
-// 설정 변경(등록·수정·삭제)은 비밀번호 인증을 요구한다(화면만 가리는 방식이 아니라 서버에서 매번 검증).
 // 조회(GET)는 생산기록·품질검사·불량대응·유사검색·배합계산 등 일반 작업 화면이 카탈로그(변수 정의,
-// 승인 규격, 발포 사이즈 등)를 읽는 데도 쓰이므로 여기서는 막지 않는다 - 그 값 자체는 배합값·비밀번호처럼
-// 민감하지 않다.
-app.use('*', async (c, next) => {
-  if (c.req.method === 'GET') return next();
-  return requireSettingsAuth()(c, next);
-});
+// 승인 규격, 발포 사이즈 등)를 읽는 데도 쓰이므로 로그인만 되어 있으면 막지 않는다(그 값 자체는 배합값·
+// 비밀번호처럼 민감하지 않다). 등록·수정·삭제는 각 하위 자원마다 해당 settings.* 권한을 따로 요구한다
+// (탭별로 수정 권한을 따로 둔다는 요청사항).
+app.use('*', requireAuth());
 
 function validateMinMax(min_value, max_value) {
   return (
@@ -37,7 +34,8 @@ app.get('/similarity', async (c) => {
   return c.json(results);
 });
 
-app.post('/similarity', async (c) => {
+app.post('/similarity', requirePermission('settings.similarity', 'create'), async (c) => {
+  const db = c.env.DB;
   const body = await c.req.json();
   const variable_key = String(body.variable_key || '').trim();
   const label = String(body.label || '').trim();
@@ -45,26 +43,30 @@ app.post('/similarity', async (c) => {
   if (!variable_key || !label) return c.json({ error: '키와 변수명을 입력하세요(공백만 입력할 수 없습니다).' }, 400);
   const error = validateField('similarity_settings.weight', weight) || validateMinMax(min_value, max_value);
   if (error) return c.json({ error }, 400);
-  const existing = await c.env.DB.prepare('SELECT id FROM similarity_settings WHERE variable_key = ?').bind(variable_key).first();
+  const existing = await db.prepare('SELECT id FROM similarity_settings WHERE variable_key = ?').bind(variable_key).first();
   if (existing) return c.json({ error: `이미 사용 중인 키입니다: ${variable_key}` }, 400);
-  const { results } = await c.env.DB.prepare('SELECT COALESCE(MAX(sort_order), 0) + 1 AS n FROM similarity_settings').all();
+  const { results } = await db.prepare('SELECT COALESCE(MAX(sort_order), 0) + 1 AS n FROM similarity_settings').all();
   const sortOrder = results[0]?.n || 1;
-  const result = await c.env.DB
+  const result = await db
     .prepare('INSERT INTO similarity_settings (variable_key, label, unit, weight, min_value, max_value, sort_order) VALUES (?, ?, ?, ?, ?, ?, ?)')
     .bind(variable_key, label, unit, weight, min_value, max_value, sortOrder)
     .run();
-  return c.json({ id: result.meta.last_row_id }, 201);
+  const id = result.meta.last_row_id;
+  await logAudit(db, { user: c.get('user'), targetType: 'settings.similarity', targetId: id, actionType: 'create', after: { variable_key, label, weight } }).run();
+  return c.json({ id }, 201);
 });
 
-app.put('/similarity/:id', async (c) => {
+app.put('/similarity/:id', requirePermission('settings.similarity', 'edit'), async (c) => {
+  const db = c.env.DB;
   const id = c.req.param('id');
   const { label, unit = null, weight, is_enabled, min_value = null, max_value = null } = await c.req.json();
   const error = validateField('similarity_settings.weight', weight) || validateMinMax(min_value, max_value);
   if (error) return c.json({ error }, 400);
-  await c.env.DB
-    .prepare('UPDATE similarity_settings SET label=?, unit=?, weight=?, is_enabled=?, min_value=?, max_value=? WHERE id=?')
-    .bind(label, unit, weight, is_enabled ? 1 : 0, min_value, max_value, id)
-    .run();
+  const before = await db.prepare('SELECT label, weight, is_enabled, min_value, max_value FROM similarity_settings WHERE id = ?').bind(id).first();
+  await db.batch([
+    db.prepare('UPDATE similarity_settings SET label=?, unit=?, weight=?, is_enabled=?, min_value=?, max_value=? WHERE id=?').bind(label, unit, weight, is_enabled ? 1 : 0, min_value, max_value, id),
+    logAudit(db, { user: c.get('user'), targetType: 'settings.similarity', targetId: id, actionType: 'update', before, after: { label, weight, is_enabled: !!is_enabled, min_value, max_value } }),
+  ]);
   return c.json({ ok: true });
 });
 
@@ -73,7 +75,8 @@ app.get('/quality-items', async (c) => {
   return c.json(results);
 });
 
-app.post('/quality-items', async (c) => {
+app.post('/quality-items', requirePermission('settings.quality_items', 'create'), async (c) => {
+  const db = c.env.DB;
   const body = await c.req.json();
   const key = String(body.key || '').trim();
   const label = String(body.label || '').trim();
@@ -81,18 +84,21 @@ app.post('/quality-items', async (c) => {
   if (!key || !label) return c.json({ error: '키와 항목명을 입력하세요(공백만 입력할 수 없습니다).' }, 400);
   const error = validateMinMax(min_value, max_value);
   if (error) return c.json({ error }, 400);
-  const existing = await c.env.DB.prepare('SELECT id FROM quality_items WHERE key = ?').bind(key).first();
+  const existing = await db.prepare('SELECT id FROM quality_items WHERE key = ?').bind(key).first();
   if (existing) return c.json({ error: `이미 사용 중인 키입니다: ${key}` }, 400);
-  const { results } = await c.env.DB.prepare('SELECT COALESCE(MAX(sort_order), 0) + 1 AS n FROM quality_items').all();
+  const { results } = await db.prepare('SELECT COALESCE(MAX(sort_order), 0) + 1 AS n FROM quality_items').all();
   const sortOrder = results[0]?.n || 1;
-  const result = await c.env.DB
+  const result = await db
     .prepare('INSERT INTO quality_items (key, label, unit, data_type, sort_order, min_value, max_value) VALUES (?, ?, ?, ?, ?, ?, ?)')
     .bind(key, label, unit, data_type, sortOrder, min_value, max_value)
     .run();
-  return c.json({ id: result.meta.last_row_id }, 201);
+  const id = result.meta.last_row_id;
+  await logAudit(db, { user: c.get('user'), targetType: 'settings.quality_items', targetId: id, actionType: 'create', after: { key, label, data_type } }).run();
+  return c.json({ id }, 201);
 });
 
-app.put('/quality-items/:id', async (c) => {
+app.put('/quality-items/:id', requirePermission('settings.quality_items', 'edit'), async (c) => {
+  const db = c.env.DB;
   const id = c.req.param('id');
   const body = await c.req.json();
   const { label, unit = null, data_type, is_active, min_value = null, max_value = null } = body;
@@ -100,10 +106,13 @@ app.put('/quality-items/:id', async (c) => {
   if (error) return c.json({ error }, 400);
   // is_required를 보내지 않은 요청(예: 이 필드를 모르는 이전 화면)은 기존 값을 그대로 둔다(0으로 되돌리지 않음).
   const isRequired = body.is_required === undefined ? null : (body.is_required ? 1 : 0);
-  await c.env.DB
-    .prepare('UPDATE quality_items SET label=?, unit=?, data_type=?, is_active=?, min_value=?, max_value=?, is_required=COALESCE(?, is_required) WHERE id=?')
-    .bind(label, unit, data_type, is_active ? 1 : 0, min_value, max_value, isRequired, id)
-    .run();
+  const before = await db.prepare('SELECT label, data_type, is_active, min_value, max_value, is_required FROM quality_items WHERE id = ?').bind(id).first();
+  await db.batch([
+    db
+      .prepare('UPDATE quality_items SET label=?, unit=?, data_type=?, is_active=?, min_value=?, max_value=?, is_required=COALESCE(?, is_required) WHERE id=?')
+      .bind(label, unit, data_type, is_active ? 1 : 0, min_value, max_value, isRequired, id),
+    logAudit(db, { user: c.get('user'), targetType: 'settings.quality_items', targetId: id, actionType: 'update', before, after: { label, data_type, is_active: !!is_active, min_value, max_value } }),
+  ]);
   return c.json({ ok: true });
 });
 
@@ -121,7 +130,9 @@ app.get('/quality-specs', async (c) => {
   return c.json(results);
 });
 
-app.post('/quality-specs', async (c) => {
+app.post('/quality-specs', requirePermission('settings.quality_specs', 'edit'), async (c) => {
+  const db = c.env.DB;
+  const actor = c.get('user');
   const body = await c.req.json();
   const product_type = String(body.product_type || '').trim();
   const item_key = String(body.item_key || '').trim();
@@ -130,24 +141,31 @@ app.post('/quality-specs', async (c) => {
   if (!item_key) return c.json({ error: '검사 항목을 선택하세요.' }, 400);
   const error = validateMinMax(min_value, max_value) || (min_value == null && max_value == null ? '최소값·최대값 중 하나는 입력하세요.' : null);
   if (error) return c.json({ error }, 400);
-  const existing = await c.env.DB.prepare('SELECT id FROM quality_product_specs WHERE product_type = ? AND item_key = ?').bind(product_type, item_key).first();
+  const existing = await db.prepare('SELECT * FROM quality_product_specs WHERE product_type = ? AND item_key = ?').bind(product_type, item_key).first();
   if (existing) {
-    await c.env.DB
-      .prepare("UPDATE quality_product_specs SET min_value=?, max_value=?, updated_at=(strftime('%Y-%m-%dT%H:%M:%fZ','now')) WHERE id=?")
-      .bind(min_value, max_value, existing.id)
-      .run();
+    await db.batch([
+      db.prepare("UPDATE quality_product_specs SET min_value=?, max_value=?, updated_at=(strftime('%Y-%m-%dT%H:%M:%fZ','now')) WHERE id=?").bind(min_value, max_value, existing.id),
+      logAudit(db, { user: actor, targetType: 'settings.quality_specs', targetId: existing.id, actionType: 'update', before: { min_value: existing.min_value, max_value: existing.max_value }, after: { min_value, max_value } }),
+    ]);
     return c.json({ id: existing.id, ok: true });
   }
-  const result = await c.env.DB
+  const result = await db
     .prepare('INSERT INTO quality_product_specs (product_type, item_key, min_value, max_value) VALUES (?, ?, ?, ?)')
     .bind(product_type, item_key, min_value, max_value)
     .run();
-  return c.json({ id: result.meta.last_row_id }, 201);
+  const id = result.meta.last_row_id;
+  await logAudit(db, { user: actor, targetType: 'settings.quality_specs', targetId: id, actionType: 'create', after: { product_type, item_key, min_value, max_value } }).run();
+  return c.json({ id }, 201);
 });
 
-app.delete('/quality-specs/:id', async (c) => {
+app.delete('/quality-specs/:id', requirePermission('settings.quality_specs', 'delete'), async (c) => {
+  const db = c.env.DB;
   const id = c.req.param('id');
-  await c.env.DB.prepare('DELETE FROM quality_product_specs WHERE id = ?').bind(id).run();
+  const existing = await db.prepare('SELECT product_type, item_key FROM quality_product_specs WHERE id = ?').bind(id).first();
+  await db.batch([
+    db.prepare('DELETE FROM quality_product_specs WHERE id = ?').bind(id),
+    logAudit(db, { user: c.get('user'), targetType: 'settings.quality_specs', targetId: id, actionType: 'delete', before: existing }),
+  ]);
   return c.json({ ok: true });
 });
 
@@ -156,26 +174,34 @@ app.get('/defect-types', async (c) => {
   return c.json(results);
 });
 
-app.post('/defect-types', async (c) => {
+app.post('/defect-types', requirePermission('settings.defect_types', 'create'), async (c) => {
+  const db = c.env.DB;
   const body = await c.req.json();
   const key = String(body.key || '').trim();
   const label = String(body.label || '').trim();
   if (!key || !label) return c.json({ error: '키와 이름을 입력하세요(공백만 입력할 수 없습니다).' }, 400);
-  const existing = await c.env.DB.prepare('SELECT id FROM defect_types WHERE key = ?').bind(key).first();
+  const existing = await db.prepare('SELECT id FROM defect_types WHERE key = ?').bind(key).first();
   if (existing) return c.json({ error: `이미 사용 중인 키입니다: ${key}` }, 400);
-  const { results } = await c.env.DB.prepare('SELECT COALESCE(MAX(sort_order), 0) + 1 AS n FROM defect_types').all();
+  const { results } = await db.prepare('SELECT COALESCE(MAX(sort_order), 0) + 1 AS n FROM defect_types').all();
   const sortOrder = results[0]?.n || 1;
-  const result = await c.env.DB
+  const result = await db
     .prepare('INSERT INTO defect_types (key, label, sort_order) VALUES (?, ?, ?)')
     .bind(key, label, sortOrder)
     .run();
-  return c.json({ id: result.meta.last_row_id }, 201);
+  const id = result.meta.last_row_id;
+  await logAudit(db, { user: c.get('user'), targetType: 'settings.defect_types', targetId: id, actionType: 'create', after: { key, label } }).run();
+  return c.json({ id }, 201);
 });
 
-app.put('/defect-types/:id', async (c) => {
+app.put('/defect-types/:id', requirePermission('settings.defect_types', 'edit'), async (c) => {
+  const db = c.env.DB;
   const id = c.req.param('id');
   const { label, is_active } = await c.req.json();
-  await c.env.DB.prepare('UPDATE defect_types SET label=?, is_active=? WHERE id=?').bind(label, is_active ? 1 : 0, id).run();
+  const before = await db.prepare('SELECT label, is_active FROM defect_types WHERE id = ?').bind(id).first();
+  await db.batch([
+    db.prepare('UPDATE defect_types SET label=?, is_active=? WHERE id=?').bind(label, is_active ? 1 : 0, id),
+    logAudit(db, { user: c.get('user'), targetType: 'settings.defect_types', targetId: id, actionType: 'update', before, after: { label, is_active: !!is_active } }),
+  ]);
   return c.json({ ok: true });
 });
 
@@ -185,13 +211,18 @@ app.get('/foam-sizes', async (c) => {
   return c.json(results);
 });
 
-app.put('/foam-sizes/:size', async (c) => {
+app.put('/foam-sizes/:size', requirePermission('settings.foam_size', 'edit'), async (c) => {
+  const db = c.env.DB;
   const size = c.req.param('size');
   if (!FOAM_SIZES.includes(size)) return c.json({ error: '알 수 없는 사이즈입니다.' }, 400);
   const { width_cm, depth_cm } = await c.req.json();
   const error = validatePositive(width_cm, '가로') || validatePositive(depth_cm, '세로');
   if (error) return c.json({ error }, 400);
-  await c.env.DB.prepare('UPDATE foam_size_dimensions SET width_cm=?, depth_cm=? WHERE size=?').bind(Number(width_cm), Number(depth_cm), size).run();
+  const before = await db.prepare('SELECT width_cm, depth_cm FROM foam_size_dimensions WHERE size = ?').bind(size).first();
+  await db.batch([
+    db.prepare('UPDATE foam_size_dimensions SET width_cm=?, depth_cm=? WHERE size=?').bind(Number(width_cm), Number(depth_cm), size),
+    logAudit(db, { user: c.get('user'), targetType: 'settings.foam_size', targetId: size, actionType: 'update', before, after: { width_cm: Number(width_cm), depth_cm: Number(depth_cm) } }),
+  ]);
   return c.json({ ok: true });
 });
 
@@ -208,7 +239,9 @@ app.get('/foam-correction', async (c) => {
   return c.json(results);
 });
 
-app.post('/foam-correction', async (c) => {
+app.post('/foam-correction', requirePermission('settings.foam_size', 'edit'), async (c) => {
+  const db = c.env.DB;
+  const actor = c.get('user');
   const body = await c.req.json();
   const product_type = String(body.product_type || '').trim();
   const size = String(body.size || '').trim();
@@ -217,24 +250,31 @@ app.post('/foam-correction', async (c) => {
   if (!FOAM_SIZES.includes(size)) return c.json({ error: '알 수 없는 사이즈입니다.' }, 400);
   const error = validatePositive(factor, '보정계수');
   if (error) return c.json({ error }, 400);
-  const existing = await c.env.DB.prepare('SELECT id FROM foam_size_corrections WHERE product_type = ? AND size = ?').bind(product_type, size).first();
+  const existing = await db.prepare('SELECT * FROM foam_size_corrections WHERE product_type = ? AND size = ?').bind(product_type, size).first();
   if (existing) {
-    await c.env.DB
-      .prepare("UPDATE foam_size_corrections SET factor=?, measured_at=?, note=?, updated_at=(strftime('%Y-%m-%dT%H:%M:%fZ','now')) WHERE id=?")
-      .bind(Number(factor), measured_at, note, existing.id)
-      .run();
+    await db.batch([
+      db.prepare("UPDATE foam_size_corrections SET factor=?, measured_at=?, note=?, updated_at=(strftime('%Y-%m-%dT%H:%M:%fZ','now')) WHERE id=?").bind(Number(factor), measured_at, note, existing.id),
+      logAudit(db, { user: actor, targetType: 'settings.foam_size', targetId: existing.id, actionType: 'update', before: { factor: existing.factor }, after: { factor: Number(factor) } }),
+    ]);
     return c.json({ id: existing.id, ok: true });
   }
-  const result = await c.env.DB
+  const result = await db
     .prepare('INSERT INTO foam_size_corrections (product_type, size, factor, measured_at, note) VALUES (?, ?, ?, ?, ?)')
     .bind(product_type, size, Number(factor), measured_at, note)
     .run();
-  return c.json({ id: result.meta.last_row_id }, 201);
+  const id = result.meta.last_row_id;
+  await logAudit(db, { user: actor, targetType: 'settings.foam_size', targetId: id, actionType: 'create', after: { product_type, size, factor: Number(factor) } }).run();
+  return c.json({ id }, 201);
 });
 
-app.delete('/foam-correction/:id', async (c) => {
+app.delete('/foam-correction/:id', requirePermission('settings.foam_size', 'delete'), async (c) => {
+  const db = c.env.DB;
   const id = c.req.param('id');
-  await c.env.DB.prepare('DELETE FROM foam_size_corrections WHERE id = ?').bind(id).run();
+  const existing = await db.prepare('SELECT product_type, size, factor FROM foam_size_corrections WHERE id = ?').bind(id).first();
+  await db.batch([
+    db.prepare('DELETE FROM foam_size_corrections WHERE id = ?').bind(id),
+    logAudit(db, { user: c.get('user'), targetType: 'settings.foam_size', targetId: id, actionType: 'delete', before: existing }),
+  ]);
   return c.json({ ok: true });
 });
 
@@ -246,29 +286,41 @@ app.get('/recipe-board-mapping', async (c) => {
   return c.json(results);
 });
 
-app.post('/recipe-board-mapping', async (c) => {
+app.post('/recipe-board-mapping', requirePermission('settings.board_mapping', 'edit'), async (c) => {
+  const db = c.env.DB;
+  const actor = c.get('user');
   const { recipe_id, product_key, season } = await c.req.json();
   if (!recipe_id) return c.json({ error: '레시피를 선택하세요.' }, 400);
   if (!BOARD_PRODUCT_KEYS.includes(product_key)) return c.json({ error: '제품(배합판 행)을 선택하세요.' }, 400);
   if (!BOARD_SEASONS.includes(season)) return c.json({ error: '계절(여름/겨울)을 선택하세요.' }, 400);
-  const existing = await c.env.DB.prepare('SELECT id FROM recipe_board_mapping WHERE recipe_id = ?').bind(recipe_id).first();
+  const existing = await db.prepare('SELECT id, product_key, season FROM recipe_board_mapping WHERE recipe_id = ?').bind(recipe_id).first();
   if (existing) {
-    await c.env.DB.prepare('UPDATE recipe_board_mapping SET product_key=?, season=? WHERE id=?').bind(product_key, season, existing.id).run();
+    await db.batch([
+      db.prepare('UPDATE recipe_board_mapping SET product_key=?, season=? WHERE id=?').bind(product_key, season, existing.id),
+      logAudit(db, { user: actor, targetType: 'settings.board_mapping', targetId: existing.id, actionType: 'update', before: { product_key: existing.product_key, season: existing.season }, after: { product_key, season } }),
+    ]);
     return c.json({ id: existing.id, ok: true });
   }
-  const result = await c.env.DB.prepare('INSERT INTO recipe_board_mapping (recipe_id, product_key, season) VALUES (?, ?, ?)').bind(recipe_id, product_key, season).run();
-  return c.json({ id: result.meta.last_row_id }, 201);
+  const result = await db.prepare('INSERT INTO recipe_board_mapping (recipe_id, product_key, season) VALUES (?, ?, ?)').bind(recipe_id, product_key, season).run();
+  const id = result.meta.last_row_id;
+  await logAudit(db, { user: actor, targetType: 'settings.board_mapping', targetId: id, actionType: 'create', after: { recipe_id, product_key, season } }).run();
+  return c.json({ id }, 201);
 });
 
-app.delete('/recipe-board-mapping/:id', async (c) => {
+app.delete('/recipe-board-mapping/:id', requirePermission('settings.board_mapping', 'delete'), async (c) => {
+  const db = c.env.DB;
   const id = c.req.param('id');
-  await c.env.DB.prepare('DELETE FROM recipe_board_mapping WHERE id = ?').bind(id).run();
+  const existing = await db.prepare('SELECT recipe_id, product_key, season FROM recipe_board_mapping WHERE id = ?').bind(id).first();
+  await db.batch([
+    db.prepare('DELETE FROM recipe_board_mapping WHERE id = ?').bind(id),
+    logAudit(db, { user: c.get('user'), targetType: 'settings.board_mapping', targetId: id, actionType: 'delete', before: existing }),
+  ]);
   return c.json({ ok: true });
 });
 
 // [온습도 조회 장소] - 관리자 설정 화면에서만 좌표를 그대로 돌려준다(이 앱의 다른 어떤 API도 좌표를 포함하지
 // 않는다). 이전 값의 별도 이력은 두지 않고(덮어쓰기만), 미설정이면 configured:false만 알려준다.
-app.get('/weather-location', async (c) => {
+app.get('/weather-location', requirePermission('settings.weather_location', 'view'), async (c) => {
   const row = await c.env.DB.prepare('SELECT * FROM weather_location_settings WHERE id = 1').first();
   if (!row) return c.json({ configured: false });
   return c.json({
@@ -278,7 +330,8 @@ app.get('/weather-location', async (c) => {
   });
 });
 
-app.put('/weather-location', async (c) => {
+app.put('/weather-location', requirePermission('settings.weather_location', 'edit'), async (c) => {
+  const db = c.env.DB;
   const body = await c.req.json();
   const name = String(body.name || '').trim() || null;
   const timezone = String(body.timezone || '').trim() || 'Asia/Seoul';
@@ -296,18 +349,26 @@ app.put('/weather-location', async (c) => {
     latitude = Number(body.latitude); longitude = Number(body.longitude);
   }
 
-  await c.env.DB.prepare(
-    `INSERT INTO weather_location_settings (id, name, input_type, plus_code, latitude, longitude, timezone, updated_at)
-     VALUES (1, ?, ?, ?, ?, ?, ?, strftime('%Y-%m-%dT%H:%M:%fZ','now'))
-     ON CONFLICT(id) DO UPDATE SET name=excluded.name, input_type=excluded.input_type, plus_code=excluded.plus_code,
-       latitude=excluded.latitude, longitude=excluded.longitude, timezone=excluded.timezone, updated_at=excluded.updated_at`
-  ).bind(name, inputType, plusCode, latitude, longitude, timezone).run();
+  await db.batch([
+    db.prepare(
+      `INSERT INTO weather_location_settings (id, name, input_type, plus_code, latitude, longitude, timezone, updated_at)
+       VALUES (1, ?, ?, ?, ?, ?, ?, strftime('%Y-%m-%dT%H:%M:%fZ','now'))
+       ON CONFLICT(id) DO UPDATE SET name=excluded.name, input_type=excluded.input_type, plus_code=excluded.plus_code,
+         latitude=excluded.latitude, longitude=excluded.longitude, timezone=excluded.timezone, updated_at=excluded.updated_at`
+    ).bind(name, inputType, plusCode, latitude, longitude, timezone),
+    // 좌표는 민감하게 다루는 값이라(설정 화면에서만 노출) 감사 로그에는 이름·시간대만 남긴다.
+    logAudit(db, { user: c.get('user'), targetType: 'settings.weather_location', targetId: '1', actionType: 'update', detail: `${name || ''} (${timezone})` }),
+  ]);
   return c.json({ ok: true });
 });
 
 // 미설정 상태로 되돌린다(자동 조회를 끔) - 이전 값의 이력은 두지 않으므로 복구할 수 없다.
-app.delete('/weather-location', async (c) => {
-  await c.env.DB.prepare('DELETE FROM weather_location_settings WHERE id = 1').run();
+app.delete('/weather-location', requirePermission('settings.weather_location', 'delete'), async (c) => {
+  const db = c.env.DB;
+  await db.batch([
+    db.prepare('DELETE FROM weather_location_settings WHERE id = 1'),
+    logAudit(db, { user: c.get('user'), targetType: 'settings.weather_location', targetId: '1', actionType: 'delete' }),
+  ]);
   return c.json({ ok: true });
 });
 

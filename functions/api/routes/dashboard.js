@@ -1,8 +1,10 @@
 import { Hono } from 'hono';
+import { requireAuth, requirePermission } from '../../lib/auth.js';
 
 const app = new Hono();
+app.use('*', requireAuth());
 
-app.get('/', async (c) => {
+app.get('/', requirePermission('production', 'view'), async (c) => {
   const db = c.env.DB;
   const monthPrefix = new Date().toISOString().slice(0, 7); // YYYY-MM
   // 홈 화면의 '오늘' 기준은 작업자가 보는 화면의 날짜(클라이언트 로컬)를 그대로 쓴다 - 서버가 임의로

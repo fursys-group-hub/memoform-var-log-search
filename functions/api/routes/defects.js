@@ -1,13 +1,15 @@
 import { Hono } from 'hono';
+import { requireAuth, requirePermission, logAudit } from '../../lib/auth.js';
 
 const app = new Hono();
+app.use('*', requireAuth());
 
-app.get('/types', async (c) => {
+app.get('/types', requirePermission('defects', 'view'), async (c) => {
   const { results } = await c.env.DB.prepare('SELECT * FROM defect_types WHERE is_active = 1 ORDER BY sort_order').all();
   return c.json(results);
 });
 
-app.get('/variable-keys', async (c) => {
+app.get('/variable-keys', requirePermission('defects', 'view'), async (c) => {
   const { results } = await c.env.DB
     .prepare(
       `SELECT DISTINCT variable_key FROM (
@@ -19,7 +21,7 @@ app.get('/variable-keys', async (c) => {
   return c.json(results.map((r) => r.variable_key));
 });
 
-app.get('/', async (c) => {
+app.get('/', requirePermission('defects', 'view'), async (c) => {
   const { product_type, from, to, defect_type_id, status, material, variable_key, value_scope, variable_value, q, production_id } = c.req.query();
   const conditions = [];
   const params = [];
@@ -82,7 +84,7 @@ app.get('/', async (c) => {
   return c.json(results);
 });
 
-app.get('/:id', async (c) => {
+app.get('/:id', requirePermission('defects', 'view'), async (c) => {
   const id = c.req.param('id');
   const db = c.env.DB;
   const record = await db
@@ -153,16 +155,18 @@ async function writeChanges(db, defectId, changes) {
   );
 }
 
-app.post('/', async (c) => {
+app.post('/', requirePermission('defects', 'create'), async (c) => {
   const body = await c.req.json();
   const error = validateHeader(body);
   if (error) return c.json({ error }, 400);
+  const actor = c.get('user');
   const {
     occurred_at, product_type = null, production_id: productionIdRaw = null, defect_type_id: defectTypeIdRaw = null,
     after_production_id: afterProductionIdRaw = null,
     description = null, condition_note = null, cause = null, action_taken = null,
-    result_after = null, status = 'in_progress', author = null, note = null, variable_changes = [],
+    result_after = null, status = 'in_progress', note = null, variable_changes = [],
   } = body;
+  const author = actor.name; // 작성자는 로그인한 사용자 이름을 서버가 그대로 쓴다(요청 본문 값은 무시).
   const production_id = productionIdRaw === '' ? null : productionIdRaw;
   const defect_type_id = defectTypeIdRaw === '' ? null : defectTypeIdRaw;
   const after_production_id = afterProductionIdRaw === '' ? null : afterProductionIdRaw;
@@ -177,27 +181,30 @@ app.post('/', async (c) => {
     .run();
   const id = result.meta.last_row_id;
   const inserts = await writeChanges(db, id, variable_changes);
-  if (inserts.length > 0) await db.batch(inserts);
+  inserts.push(logAudit(db, { user: actor, targetType: 'defect', targetId: id, actionType: 'create', after: { occurred_at, product_type, description, status } }));
+  await db.batch(inserts);
   return c.json({ id }, 201);
 });
 
-app.put('/:id', async (c) => {
+app.put('/:id', requirePermission('defects', 'edit'), async (c) => {
   const id = c.req.param('id');
   const body = await c.req.json();
   const error = validateHeader(body);
   if (error) return c.json({ error }, 400);
+  const actor = c.get('user');
   const {
     occurred_at, product_type = null, production_id: productionIdRaw = null, defect_type_id: defectTypeIdRaw = null,
     after_production_id: afterProductionIdRaw = null,
     description = null, condition_note = null, cause = null, action_taken = null,
-    result_after = null, status = 'in_progress', author = null, note = null, variable_changes = [],
+    result_after = null, status = 'in_progress', note = null, variable_changes = [],
   } = body;
   const production_id = productionIdRaw === '' ? null : productionIdRaw;
   const defect_type_id = defectTypeIdRaw === '' ? null : defectTypeIdRaw;
   const after_production_id = afterProductionIdRaw === '' ? null : afterProductionIdRaw;
   const db = c.env.DB;
-  const existing = await db.prepare('SELECT id FROM defect_responses WHERE id = ?').bind(id).first();
+  const existing = await db.prepare('SELECT * FROM defect_responses WHERE id = ?').bind(id).first();
   if (!existing) return c.json({ error: 'not_found' }, 404);
+  const author = existing.author; // 작성자(최초 작성자)는 수정해도 바뀌지 않는다 - 누가 고쳤는지는 감사 로그로 남긴다.
 
   const inserts = await writeChanges(db, id, variable_changes);
   await db.batch([
@@ -210,16 +217,23 @@ app.put('/:id', async (c) => {
       .bind(occurred_at, product_type, production_id, defect_type_id, after_production_id, description, condition_note, cause, action_taken, result_after, status, author, note, id),
     db.prepare('DELETE FROM defect_variable_changes WHERE defect_id = ?').bind(id),
     ...inserts,
+    logAudit(db, {
+      user: actor, targetType: 'defect', targetId: id, actionType: 'update',
+      before: { description: existing.description, status: existing.status, cause: existing.cause, action_taken: existing.action_taken },
+      after: { description, status, cause, action_taken },
+    }),
   ]);
   return c.json({ ok: true });
 });
 
-app.delete('/:id', async (c) => {
+app.delete('/:id', requirePermission('defects', 'delete'), async (c) => {
   const id = c.req.param('id');
   const db = c.env.DB;
+  const existing = await db.prepare('SELECT occurred_at, description, status FROM defect_responses WHERE id = ?').bind(id).first();
   await db.batch([
     db.prepare('DELETE FROM defect_variable_changes WHERE defect_id = ?').bind(id),
     db.prepare('DELETE FROM defect_responses WHERE id = ?').bind(id),
+    logAudit(db, { user: c.get('user'), targetType: 'defect', targetId: id, actionType: 'delete', before: existing }),
   ]);
   return c.json({ ok: true });
 });

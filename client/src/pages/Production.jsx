@@ -12,7 +12,7 @@ import { validateNumber } from '../../../shared/validation.js';
 import { todayLocal, daysAgoLocal, nowLocalTimeString } from '../lib/date.js';
 import { formatKstDisplay } from '../lib/kstDate.js';
 import { markSearchInactive } from '../lib/searchContext.js';
-import { loadLastWorker, saveLastWorker } from '../lib/lastWorker.js';
+import { useAuth } from '../lib/authContext.jsx';
 import { RecordDetailView } from './RecordDetail.jsx';
 import { diffMaterials, diffVariables, subComponentsChanged, changedComponentKeys, materialChangeKey, hasBaseline } from '../lib/baselineDiff.js';
 import { useIsMobile } from '../lib/useIsMobile.js';
@@ -52,6 +52,7 @@ function toYymmdd(dateStr) {
 }
 
 export default function Production() {
+  const { user, can } = useAuth();
   const navigate = useNavigate();
   const location = useLocation();
   const [searchParams, setSearchParams] = useSearchParams();
@@ -323,12 +324,10 @@ export default function Production() {
 
   const recentProductTypes = useMemo(() => [...new Set(records.map((r) => r.product_type).filter(Boolean))], [records]);
   const recentSizes = useMemo(() => [...new Set(records.map((r) => r.size).filter(Boolean))], [records]);
-  const recentWorkers = useMemo(() => [...new Set(records.map((r) => r.worker).filter(Boolean))], [records]);
-
   function openNew(prefill) {
     editRequestRef.current += 1;
-    // 작업자는 최초 선택 후 유지되도록 마지막으로 쓴 값을 기본으로 채운다(언제든 바꿀 수 있음).
-    const base = { ...emptyForm, worker: loadLastWorker() };
+    // 기록자는 로그인한 사용자 이름으로 고정된다(서버도 요청 값과 무관하게 user.name을 그대로 쓴다).
+    const base = { ...emptyForm, worker: user.name };
     const form = prefill ? { ...base, ...prefill, materials: prefill.materials || [emptyRow()] } : { ...base, materials: [emptyRow()] };
     initialRef.current = form;
     setEditing(form);
@@ -850,12 +849,10 @@ export default function Production() {
   async function save() {
     if (!editing.production_date) { setError('생산일자를 입력하세요.'); focusFirstError(); return; }
     const productTypeMissing = !editing.product_type || !editing.product_type.trim();
-    const workerMissing = !editing.worker || !editing.worker.trim();
-    if (productTypeMissing || workerMissing || !hasValidMaterialRow) {
+    if (productTypeMissing || !hasValidMaterialRow) {
       setRequiredFieldsAttempted(true);
       setError(
         productTypeMissing ? '제품구분을 입력하세요.'
-          : workerMissing ? '기록자를 입력하세요.'
           : '원료명과 투입량(0보다 큼)이 있는 원료를 1행 이상 입력하세요.'
       );
       focusFirstError();
@@ -929,7 +926,6 @@ export default function Production() {
         markSearchInactive();
         setDetailId(res.id);
       }
-      saveLastWorker(editing.worker);
       load();
       loadDashboard();
       api.get('/materials?order=recent').then(setMaterials).catch(() => {});
@@ -971,9 +967,9 @@ export default function Production() {
         <details style={{ display: 'inline-block' }}>
           <summary className="btn-ghost" style={{ display: 'inline-block', cursor: 'pointer' }}>더보기</summary>
           <div style={{ display: 'flex', gap: 6, marginTop: 4, flexWrap: 'wrap' }}>
-            <button className="btn-ghost" onClick={() => openEdit(r)}>수정</button>
+            {can('production', 'edit') && <button className="btn-ghost" onClick={() => openEdit(r)}>수정</button>}
             <button className="btn-ghost" onClick={() => openRevisions(r)}>이력</button>
-            <button className="btn-danger" onClick={() => requestRemove(r)}>삭제</button>
+            {can('production', 'delete') && <button className="btn-danger" onClick={() => requestRemove(r)}>삭제</button>}
           </div>
         </details>
       </span>
@@ -991,7 +987,7 @@ export default function Production() {
         <div className="hint-text" style={{ margin: '2px 0 10px' }}>레시피와 목표 중량으로 배합을 계산하고 생산을 시작하세요.</div>
         <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
           <button className="btn-primary" onClick={() => navigate('/blend-calc')}>배합 계산하고 생산 시작</button>
-          <button className="btn-ghost" onClick={() => openNew()}>바로 생산기록 작성</button>
+          {can('production', 'create') && <button className="btn-ghost" onClick={() => openNew()}>바로 생산기록 작성</button>}
         </div>
       </div>
       {dashboardStats && (
@@ -1037,7 +1033,7 @@ export default function Production() {
         <input placeholder="제품구분" value={filters.product_type} onChange={(e) => setFilters((f) => ({ ...f, product_type: e.target.value }))} />
         <input placeholder="시편번호/LOT" value={filters.q} onChange={(e) => setFilters((f) => ({ ...f, q: e.target.value }))} />
         <span className="spacer" />
-        <button className="btn-primary" onClick={() => openNew()}>+ 생산기록 등록</button>
+        {can('production', 'create') && <button className="btn-primary" onClick={() => openNew()}>+ 생산기록 등록</button>}
       </div>
       <div className="chip-row">
         {[['', '전체'], ['today', '오늘'], ['7d', '최근 7일'], ['30d', '최근 30일']].map(([val, label]) => (
@@ -1118,13 +1114,7 @@ export default function Production() {
               )}
               <div className="field">
                 <label htmlFor="pd-worker">기록자</label>
-                <input
-                  id="pd-worker" list="pd-worker-options" value={editing.worker} onChange={(e) => updateField('worker', e.target.value)}
-                  style={requiredFieldsAttempted && !editing.worker.trim() ? { borderColor: 'var(--danger)' } : undefined}
-                  data-invalid={requiredFieldsAttempted && !editing.worker.trim() ? true : undefined}
-                />
-                <datalist id="pd-worker-options">{recentWorkers.map((w) => <option key={w} value={w} />)}</datalist>
-                {requiredFieldsAttempted && !editing.worker.trim() && <div className="error-text" style={{ marginTop: 2 }}>기록자를 입력하세요.</div>}
+                <input id="pd-worker" value={editing.worker} readOnly disabled style={{ color: 'var(--text-muted)' }} />
               </div>
             </div>
 

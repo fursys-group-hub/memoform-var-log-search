@@ -1,8 +1,10 @@
 import { Hono } from 'hono';
 import { validateNumber } from '../../../shared/validation.js';
 import { POLYOL_ROLES, MDI_ROLES } from '../../../shared/foamRoles.js';
+import { requireAuth, requirePermission } from '../../lib/auth.js';
 
 const app = new Hono();
+app.use('*', requireAuth());
 
 // 생산기록 자체의 Polyol/MDI/액비 값이 없을 때(원료를 기록하지 않은 경우 등) 연결된 레시피의 역할 지정
 // 원료로 계산해 유사검색 비교에 '참고'로 활용한다 - 이 기록의 실제 투입량이 아니라 레시피 기준 추정값이므로
@@ -114,7 +116,7 @@ async function attachDefectMatches(db, ids, { exact, q }) {
 // coverage = sum(matched weight_i) / sum(요청한 모든 변수의 weight_i)  -- 누락값이 많은 기록이
 //   일부 변수만 우연히 완전 일치해 전체보다 부당하게 앞서지 않도록 가중치 기준 커버리지로 보정한다.
 // score = rawScore * coverage
-app.post('/similarity', async (c) => {
+app.post('/similarity', requirePermission('search', 'view'), async (c) => {
   const db = c.env.DB;
   const body = await c.req.json();
   const conditions = body.conditions || {};

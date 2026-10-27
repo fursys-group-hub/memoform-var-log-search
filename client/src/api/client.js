@@ -15,8 +15,8 @@ async function request(path, options = {}) {
   let res;
   const headers = { 'Content-Type': 'application/json' };
   try {
-    const token = sessionStorage.getItem('foamnote:settings:token');
-    if (token) headers['X-Settings-Token'] = token;
+    const token = sessionStorage.getItem('foamnote:session:token');
+    if (token) headers['X-Session-Token'] = token;
   } catch {}
   try {
     // 저장/삭제 직후 같은 URL로 다시 조회해도 브라우저가 캐시된 이전 응답을 그대로 돌려주지 않도록
@@ -36,6 +36,11 @@ async function request(path, options = {}) {
       const body = await res.json();
       if (body?.error) message = body.error;
     } catch {}
+    // 로그인 자체 요청은 401이 '비밀번호 오류'를 뜻하므로 여기서 세션을 지우거나 리다이렉트하지 않는다.
+    if (res.status === 401 && path !== '/auth/login') {
+      try { sessionStorage.removeItem('foamnote:session:token'); } catch {}
+      if (!window.location.pathname.startsWith('/login')) window.location.assign('/login');
+    }
     throw new Error(message);
   }
   if (res.status === 204) return null;

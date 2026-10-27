@@ -4,10 +4,13 @@ import {
   loadSubOverrides, validateSubOverrides, buildSubOverrideInserts, materialIdSet,
 } from '../../lib/materials.js';
 import { validateNumber } from '../../../shared/validation.js';
+import { requireAuth, requirePermission, logAudit } from '../../lib/auth.js';
+import { diffMaterialRows } from '../../lib/auditDiff.js';
 
 const app = new Hono();
+app.use('*', requireAuth());
 
-app.get('/', async (c) => {
+app.get('/', requirePermission('production', 'view'), async (c) => {
   const from = c.req.query('from');
   const to = c.req.query('to');
   const productType = c.req.query('product_type');
@@ -58,7 +61,7 @@ async function loadMaterials(db, id) {
   return results;
 }
 
-app.get('/:id', async (c) => {
+app.get('/:id', requirePermission('production', 'view'), async (c) => {
   const id = c.req.param('id');
   const db = c.env.DB;
   const record = await db
@@ -89,7 +92,7 @@ app.get('/:id', async (c) => {
   return c.json({ ...record, variables, materials, sub_overrides, blend_downloads, baseline_snapshot, weather_meta });
 });
 
-app.get('/:id/revisions', async (c) => {
+app.get('/:id/revisions', requirePermission('production', 'view'), async (c) => {
   const id = c.req.param('id');
   const { results } = await c.env.DB
     .prepare('SELECT id, revised_at, snapshot_json FROM production_record_revisions WHERE production_id = ? ORDER BY revised_at DESC')
@@ -101,7 +104,7 @@ app.get('/:id/revisions', async (c) => {
 function validateHeader(body) {
   if (!/^\d{4}-\d{2}-\d{2}$/.test(body.production_date || '')) return '생산일자 형식이 올바르지 않습니다.';
   if (!String(body.product_type || '').trim()) return '제품구분을 입력하세요.';
-  if (!String(body.worker || '').trim()) return '기록자를 입력하세요.';
+  // 기록자는 더 이상 클라이언트 입력을 받지 않는다(로그인한 사용자 이름을 서버가 그대로 쓴다).
   // 클라이언트는 이름·투입량이 있는 행만 보낸다 - 여기서는 그 중 투입량이 0보다 큰 행이 1개 이상인지만 확인한다.
   const materials = body.materials || [];
   const hasValidMaterial = materials.some((m) => {
@@ -173,16 +176,18 @@ function writeVariableInserts(db, productionId, variables) {
   });
 }
 
-app.post('/', async (c) => {
+app.post('/', requirePermission('production', 'create'), async (c) => {
   const body = await c.req.json();
   const db = c.env.DB;
+  const user = c.get('user');
   const error = validateHeader(body) || validateMaterialLines(body.materials) || (await validateVariables(db, body.variables));
   if (error) return c.json({ error }, 400);
   const {
-    production_date, product_type = null, recipe_id: recipeIdRaw = null, size = null, lot = null, baseline_confirmed = null, worker = null, note = null,
+    production_date, product_type = null, recipe_id: recipeIdRaw = null, size = null, lot = null, baseline_confirmed = null, note = null,
     variables = {}, materials = [], sub_overrides = [], baseline_snapshot = null,
     production_time = null, outdoor_temp_c = null, outdoor_humidity_pct = null, outdoor_temp_source = null, outdoor_humidity_source = null, weather_meta = null,
   } = body;
+  const worker = user.name; // 기록자는 로그인한 사용자 이름을 서버가 그대로 쓴다(요청 본문 값은 무시).
   const recipe_id = recipeIdRaw === '' ? null : recipeIdRaw;
   const subError = await validateSubOverrides(db, materialIdSet(materials), sub_overrides);
   if (subError) return c.json({ error: subError }, 400);
@@ -210,24 +215,29 @@ app.post('/', async (c) => {
   const id = result.meta.last_row_id;
   const materialInserts = await buildMaterialLineInserts(db, 'production_materials', 'production_id', id, materials);
   const subInserts = buildSubOverrideInserts(db, 'production_sub_components', 'production_id', id, sub_overrides, materialIdSet(materials));
-  const writes = [...writeVariableInserts(db, id, variables), ...materialInserts, ...subInserts];
-  if (writes.length > 0) await db.batch(writes);
+  const writes = [
+    ...writeVariableInserts(db, id, variables), ...materialInserts, ...subInserts,
+    logAudit(db, { user, targetType: 'production', targetId: id, actionType: 'create', after: { production_date, product_type, specimen_no, materials } }),
+  ];
+  await db.batch(writes);
   return c.json({ id, specimen_no }, 201);
 });
 
-app.put('/:id', async (c) => {
+app.put('/:id', requirePermission('production', 'edit'), async (c) => {
   const id = c.req.param('id');
   const body = await c.req.json();
   const db = c.env.DB;
+  const actor = c.get('user');
   const error = validateHeader(body) || validateMaterialLines(body.materials) || (await validateVariables(db, body.variables));
   if (error) return c.json({ error }, 400);
   const {
-    production_date, product_type = null, recipe_id: recipeIdRaw = null, size = null, lot = null, baseline_confirmed = null, worker = null, note = null, variables = {}, materials = [], sub_overrides,
+    production_date, product_type = null, recipe_id: recipeIdRaw = null, size = null, lot = null, baseline_confirmed = null, note = null, variables = {}, materials = [], sub_overrides,
     production_time = null, outdoor_temp_c = null, outdoor_humidity_pct = null, outdoor_temp_source = null, outdoor_humidity_source = null, weather_meta = null,
   } = body;
   const recipe_id = recipeIdRaw === '' ? null : recipeIdRaw;
   const existing = await db.prepare('SELECT * FROM production_records WHERE id = ?').bind(id).first();
   if (!existing) return c.json({ error: 'not_found' }, 404);
+  const worker = existing.worker; // 기록자(최초 작성자)는 수정해도 바뀌지 않는다 - 누가 고쳤는지는 감사 로그로 남긴다.
   // 시편번호는 수정 중에도 그대로 유지한다(발포일을 바꿔도 과거 식별자를 자동으로 바꾸지 않음) - 클라이언트가
   // 보낸 값은 무시한다.
   const specimen_no = existing.specimen_no;
@@ -281,11 +291,17 @@ app.put('/:id', async (c) => {
     ...writeVariableInserts(db, id, variables),
     ...materialInserts,
     ...subStatements,
+    logAudit(db, {
+      user: actor, targetType: 'production', targetId: id, actionType: 'update',
+      before: { production_date: existing.production_date, product_type: existing.product_type, materials: existingMaterials },
+      after: { production_date, product_type, materials },
+      detail: diffMaterialRows(existingMaterials, materials),
+    }),
   ]);
   return c.json({ ok: true });
 });
 
-app.get('/:id/impact', async (c) => {
+app.get('/:id/impact', requirePermission('production', 'view'), async (c) => {
   const id = c.req.param('id');
   const db = c.env.DB;
   const [quality, defects] = await Promise.all([
@@ -295,12 +311,13 @@ app.get('/:id/impact', async (c) => {
   return c.json({ quality_count: quality?.n || 0, defect_count: defects?.n || 0 });
 });
 
-app.delete('/:id', async (c) => {
+app.delete('/:id', requirePermission('production', 'delete'), async (c) => {
   const id = c.req.param('id');
   const db = c.env.DB;
-  const [quality, defects] = await Promise.all([
+  const [quality, defects, existing] = await Promise.all([
     db.prepare('SELECT COUNT(*) AS n FROM quality_results WHERE production_id = ?').bind(id).first(),
     db.prepare('SELECT COUNT(*) AS n FROM defect_responses WHERE production_id = ?').bind(id).first(),
+    db.prepare('SELECT production_date, product_type, specimen_no, worker FROM production_records WHERE id = ?').bind(id).first(),
   ]);
   if ((quality?.n || 0) > 0 || (defects?.n || 0) > 0) {
     return c.json({ error: 'has_references', quality_count: quality?.n || 0, defect_count: defects?.n || 0 }, 409);
@@ -310,6 +327,7 @@ app.delete('/:id', async (c) => {
     db.prepare('DELETE FROM production_materials WHERE production_id = ?').bind(id),
     db.prepare('DELETE FROM production_record_revisions WHERE production_id = ?').bind(id),
     db.prepare('DELETE FROM production_records WHERE id = ?').bind(id),
+    logAudit(db, { user: c.get('user'), targetType: 'production', targetId: id, actionType: 'delete', before: existing }),
   ]);
   return c.json({ ok: true });
 });

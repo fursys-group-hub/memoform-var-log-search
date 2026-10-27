@@ -13,6 +13,8 @@ import blendBoardRoutes from './routes/blendBoard.js';
 import blendCorrectionsRoutes from './routes/blendCorrections.js';
 import weatherRoutes from './routes/weather.js';
 import authRoutes from './routes/auth.js';
+import usersRoutes from './routes/users.js';
+import auditLogRoutes from './routes/auditLog.js';
 
 const app = new Hono().basePath('/api');
 
@@ -30,5 +32,7 @@ app.route('/blend-downloads', blendDownloadsRoutes);
 app.route('/blend-board', blendBoardRoutes);
 app.route('/blend-corrections', blendCorrectionsRoutes);
 app.route('/weather', weatherRoutes);
+app.route('/users', usersRoutes);
+app.route('/audit-log', auditLogRoutes);
 
 export const onRequest = handle(app);

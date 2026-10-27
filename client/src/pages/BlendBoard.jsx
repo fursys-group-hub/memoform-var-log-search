@@ -8,6 +8,7 @@ import { referenceTotals, scaleReference } from '../lib/blend.js';
 import { validateWeightAmount } from '../../../shared/validation.js';
 import { useIsMobile } from '../lib/useIsMobile.js';
 import { loadLastBlendBoardPick, saveLastBlendBoardPick } from '../lib/lastBlendBoardPick.js';
+import { useAuth } from '../lib/authContext.jsx';
 
 // 메인 배합판은 읽기 전용이다 - 숫자를 여기서 직접 고치지 않는다. 값을 바꾸려면
 // [블럭 배합 계산]에서 계산을 확정한 뒤 이 화면(또는 상세 화면)에서 등록해야 한다.
@@ -25,6 +26,7 @@ function formatKg1(v) {
 }
 
 export default function BlendBoard() {
+  const { can } = useAuth();
   const navigate = useNavigate();
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
@@ -165,7 +167,7 @@ export default function BlendBoard() {
       const current = slotOf(selected.product_key, selected.season);
       await api.post('/blend-board/register', {
         product_key: selected.product_key, season: selected.season, calc_id: historyRow.calc_id,
-        registered_by: null, expected_current_id: current?.registration?.id ?? null,
+        expected_current_id: current?.registration?.id ?? null,
       });
       load();
       openDetail(selected.product_key, selected.season);
@@ -367,7 +369,7 @@ export default function BlendBoard() {
                             <td>{h.calc?.base_name || '-'}</td>
                             <td>{h.registered_by || '-'}</td>
                             <td>
-                              {idx === 0 ? '현재' : (
+                              {idx === 0 ? '현재' : can('blend_board', 'create') && (
                                 <button className="btn-ghost" style={{ fontSize: 11 }} onClick={() => revertTo(h)} disabled={revertingId === h.id}>
                                   {revertingId === h.id ? '되돌리는 중…' : '이 기록으로 되돌리기'}
                                 </button>

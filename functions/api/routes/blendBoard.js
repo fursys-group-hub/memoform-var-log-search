@@ -1,6 +1,8 @@
 import { Hono } from 'hono';
+import { requireAuth, requirePermission, logAudit } from '../../lib/auth.js';
 
 const app = new Hono();
+app.use('*', requireAuth());
 
 // 고정 배합판 10칸 - 제품(행) x 계절(열). 이름 문자열로 추정하지 않고 이 목록에 있는 값만 유효한 위치로 받는다.
 export const PRODUCT_KEYS = ['엘라스틱', '레코텍', '테롤12', '테롤16', '테롤22'];
@@ -53,7 +55,7 @@ async function attachReferenceTargets(db, calcById) {
 }
 
 // 10칸 전체 - 각 칸의 '현재' 등록(그 칸에서 id가 가장 큰 배치 행)과 연결된 확정 계산 저장본을 함께 준다.
-app.get('/', async (c) => {
+app.get('/', requirePermission('blend_board', 'view'), async (c) => {
   const db = c.env.DB;
   const { results: regs } = await db
     .prepare(
@@ -87,7 +89,7 @@ app.get('/', async (c) => {
 });
 
 // 한 칸의 배치 이력(되돌리기 목록용) - 최신순.
-app.get('/history', async (c) => {
+app.get('/history', requirePermission('blend_board', 'view'), async (c) => {
   const db = c.env.DB;
   const product_key = c.req.query('product_key');
   const season = c.req.query('season');
@@ -109,7 +111,7 @@ app.get('/history', async (c) => {
 
 // 확정 계산 ID로 기본 위치(제품·계절)를 제안한다 - recipe_board_mapping에 명시된 것만 제안하고,
 // 없으면 추정하지 않고 null을 돌려준다(호출부가 수동 선택을 요구하게 한다).
-app.get('/suggest', async (c) => {
+app.get('/suggest', requirePermission('blend_board', 'view'), async (c) => {
   const db = c.env.DB;
   const calcId = c.req.query('calc_id');
   const calc = await db.prepare('SELECT * FROM block_blend_downloads WHERE id = ?').bind(calcId).first();
@@ -128,10 +130,12 @@ app.get('/suggest', async (c) => {
 
 // 한 칸에 확정 계산을 등록(배치)한다 - 동시 갱신 보호: expected_current_id가 그 칸의 실제 현재값과
 // 다르면(다른 사용자가 먼저 바꿨으면) 409로 막고 현재값을 함께 돌려준다(조용히 덮어쓰지 않음).
-app.post('/register', async (c) => {
+app.post('/register', requirePermission('blend_board', 'create'), async (c) => {
   const db = c.env.DB;
+  const actor = c.get('user');
   const body = await c.req.json();
-  const { product_key, season, calc_id, registered_by = null, expected_current_id = null } = body;
+  const { product_key, season, calc_id, expected_current_id = null } = body;
+  const registered_by = actor.name; // 등록자는 로그인한 사용자 이름을 서버가 그대로 쓴다(요청 본문 값은 무시).
   if (!PRODUCT_KEYS.includes(product_key) || !SEASONS.includes(season)) return c.json({ error: '위치(제품/계절)가 올바르지 않습니다.' }, 400);
   const calc = await db.prepare('SELECT id FROM block_blend_downloads WHERE id = ?').bind(calc_id).first();
   if (!calc) return c.json({ error: '확정된 계산 기록을 찾을 수 없습니다.' }, 400);
@@ -149,11 +153,14 @@ app.post('/register', async (c) => {
     }, 409);
   }
 
-  const result = await db
-    .prepare('INSERT INTO blend_board_registrations (product_key, season, calc_id, registered_by) VALUES (?, ?, ?, ?)')
-    .bind(product_key, season, calc_id, registered_by)
-    .run();
-  return c.json({ id: result.meta.last_row_id, ok: true }, 201);
+  const result = await db.batch([
+    db.prepare('INSERT INTO blend_board_registrations (product_key, season, calc_id, registered_by) VALUES (?, ?, ?, ?)').bind(product_key, season, calc_id, registered_by),
+    logAudit(db, {
+      user: actor, targetType: 'blend_board', targetId: `${product_key}__${season}`, actionType: 'create',
+      before: current ? { calc_id: current.calc_id } : null, after: { calc_id },
+    }),
+  ]);
+  return c.json({ id: result[0].meta.last_row_id, ok: true }, 201);
 });
 
 export default app;

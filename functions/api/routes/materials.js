@@ -1,10 +1,13 @@
 import { Hono } from 'hono';
 import { validateWeightAmount } from '../../../shared/validation.js';
 import { normalizeWeightUnit } from '../../lib/materials.js';
+import { requireAuth, requirePermission, logAudit } from '../../lib/auth.js';
+import { diffMaterialRows } from '../../lib/auditDiff.js';
 
 const app = new Hono();
+app.use('*', requireAuth());
 
-app.get('/', async (c) => {
+app.get('/', requirePermission('materials', 'view'), async (c) => {
   const includeInactive = c.req.query('include_inactive') === '1';
   const where = includeInactive ? '' : 'WHERE m.is_active = 1';
   const orderByRecent = c.req.query('order') === 'recent';
@@ -18,7 +21,7 @@ app.get('/', async (c) => {
   return c.json(results);
 });
 
-app.get('/:id', async (c) => {
+app.get('/:id', requirePermission('materials', 'view'), async (c) => {
   const id = c.req.param('id');
   const db = c.env.DB;
   const material = await db.prepare('SELECT * FROM materials WHERE id = ?').bind(id).first();
@@ -56,7 +59,7 @@ async function wouldCreateCycle(db, parentId, componentId) {
 
 // 이 원료를 수정하기 전에, 어디서 쓰이고 있는지(활성 레시피/생산기록/다른 원료의 하위 구성) 보여준다 -
 // 수정하면 이름 등이 즉시 반영되므로(모두 material_id로 참조해 실시간으로 조회함), 미리 확인시킨다.
-app.get('/:id/impact', async (c) => {
+app.get('/:id/impact', requirePermission('materials', 'view'), async (c) => {
   const id = c.req.param('id');
   const db = c.env.DB;
   const [recipes, productions, parentMaterials] = await Promise.all([
@@ -99,11 +102,15 @@ app.get('/:id/impact', async (c) => {
 
 // 하위 구성(BOM, 1단계)을 통째로 교체한다 - 레시피 화면의 환산 표시용이며 생산기록 소모량에는 영향을 주지 않는다.
 // 아래 검증을 모두 통과해야 실제로 DB를 바꾸므로, 검증 실패 시 기존 구성은 그대로 보존된다.
-app.put('/:id/components', async (c) => {
+app.put('/:id/components', requirePermission('materials', 'edit'), async (c) => {
   const id = c.req.param('id');
   const db = c.env.DB;
-  const material = await db.prepare('SELECT id FROM materials WHERE id = ?').bind(id).first();
+  const material = await db.prepare('SELECT id, name FROM materials WHERE id = ?').bind(id).first();
   if (!material) return c.json({ error: 'not_found' }, 404);
+  const { results: beforeComponents } = await db
+    .prepare('SELECT mc.component_material_id, m.name AS component_name, mc.amount, mc.unit FROM material_components mc JOIN materials m ON m.id = mc.component_material_id WHERE mc.parent_material_id = ?')
+    .bind(id)
+    .all();
   const { components = [] } = await c.req.json();
   const seen = new Set();
   for (const comp of components) {
@@ -133,32 +140,43 @@ app.put('/:id/components', async (c) => {
         .bind(id, comp.material_id, amount, unit, seq)
     );
   });
+  const normBefore = beforeComponents.map((c2) => ({ material_id: c2.component_material_id, material_name: c2.component_name, amount: c2.amount, unit: c2.unit }));
+  const normAfter = components.map((c2) => ({ material_id: c2.material_id, material_name: c2.name, amount: c2.amount, unit: c2.unit }));
+  writes.push(logAudit(db, {
+    user: c.get('user'), targetType: 'material', targetId: id, actionType: 'update',
+    before: { components: beforeComponents }, after: { components }, detail: `${material.name} 하위 구성 - ${diffMaterialRows(normBefore, normAfter) || '변경 없음'}`,
+  }));
   await db.batch(writes);
   return c.json({ ok: true });
 });
 
-app.post('/', async (c) => {
+app.post('/', requirePermission('materials', 'create'), async (c) => {
   const { name, code = null, unit = 'kg', default_role = null } = await c.req.json();
   if (!name || !String(name).trim()) return c.json({ error: '원료명을 입력하세요.' }, 400);
-  const result = await c.env.DB
+  const db = c.env.DB;
+  const result = await db
     .prepare('INSERT INTO materials (name, code, unit, default_role) VALUES (?, ?, ?, ?)')
     .bind(name, code, unit, default_role || null)
     .run();
-  return c.json({ id: result.meta.last_row_id }, 201);
+  const id = result.meta.last_row_id;
+  await logAudit(db, { user: c.get('user'), targetType: 'material', targetId: id, actionType: 'create', after: { name, code, unit, default_role } }).run();
+  return c.json({ id }, 201);
 });
 
-app.put('/:id', async (c) => {
+app.put('/:id', requirePermission('materials', 'edit'), async (c) => {
   const id = c.req.param('id');
   const { name, code = null, unit = 'kg', is_active = 1, default_role = null } = await c.req.json();
   if (!name || !String(name).trim()) return c.json({ error: '원료명을 입력하세요.' }, 400);
-  await c.env.DB
-    .prepare('UPDATE materials SET name=?, code=?, unit=?, is_active=?, default_role=? WHERE id=?')
-    .bind(name, code, unit, is_active ? 1 : 0, default_role || null, id)
-    .run();
+  const db = c.env.DB;
+  const before = await db.prepare('SELECT name, code, unit, is_active, default_role FROM materials WHERE id = ?').bind(id).first();
+  await db.batch([
+    db.prepare('UPDATE materials SET name=?, code=?, unit=?, is_active=?, default_role=? WHERE id=?').bind(name, code, unit, is_active ? 1 : 0, default_role || null, id),
+    logAudit(db, { user: c.get('user'), targetType: 'material', targetId: id, actionType: 'update', before, after: { name, code, unit, is_active: !!is_active, default_role } }),
+  ]);
   return c.json({ ok: true });
 });
 
-app.delete('/:id', async (c) => {
+app.delete('/:id', requirePermission('materials', 'delete'), async (c) => {
   const id = c.req.param('id');
   const db = c.env.DB;
   // 레시피 삭제는 실제로는 is_active=0 처리(소프트 삭제)라 recipe_materials 행이 그대로 남는다.
@@ -173,8 +191,12 @@ app.delete('/:id', async (c) => {
     db.prepare('SELECT COUNT(*) AS n FROM production_sub_components WHERE component_material_id = ? OR parent_material_id = ?').bind(id, id).first(),
   ]);
   const used = (inActiveRecipes?.n || 0) + (inProduction?.n || 0) + (inActiveComponents?.n || 0) + (inActiveRecipeSubs?.n || 0) + (inProductionSubs?.n || 0) > 0;
+  const material = await db.prepare('SELECT name FROM materials WHERE id = ?').bind(id).first();
   if (used) {
-    await db.prepare('UPDATE materials SET is_active = 0 WHERE id = ?').bind(id).run();
+    await db.batch([
+      db.prepare('UPDATE materials SET is_active = 0 WHERE id = ?').bind(id),
+      logAudit(db, { user: c.get('user'), targetType: 'material', targetId: id, actionType: 'delete', before: { name: material?.name } }),
+    ]);
     return c.json({ ok: true, mode: 'deactivated' });
   }
   // 활성 레시피/원료에서는 더 이상 쓰이지 않지만, 비활성 레시피에 남아있는 과거 참조가 있으면
@@ -184,6 +206,7 @@ app.delete('/:id', async (c) => {
     db.prepare('DELETE FROM material_components WHERE component_material_id = ?').bind(id),
     db.prepare('DELETE FROM recipe_sub_components WHERE component_material_id = ? OR parent_material_id = ?').bind(id, id),
     db.prepare('DELETE FROM materials WHERE id = ?').bind(id),
+    logAudit(db, { user: c.get('user'), targetType: 'material', targetId: id, actionType: 'purge', before: { name: material?.name } }),
   ]);
   return c.json({ ok: true, mode: 'deleted' });
 });
