@@ -1,5 +1,5 @@
 import { Hono } from 'hono';
-import { requireAuth, requirePermission, logAudit } from '../../lib/auth.js';
+import { requireAuth, requirePermission, hasPermission, logAudit } from '../../lib/auth.js';
 
 const app = new Hono();
 app.use('*', requireAuth());
@@ -101,12 +101,17 @@ app.get('/:id', requirePermission('defects', 'view'), async (c) => {
     .all();
 
   let production = null;
+  // 생산기록 [열람] 권한이 없으면 시편 선택에 필요한 최소 정보만 내려준다(배합·투입량·생산변수는 제외).
+  const canViewProduction = await hasPermission(db, c.get('user'), 'production', 'view');
   if (record.production_id) {
+    const cols = canViewProduction
+      ? 'p.*'
+      : 'p.id, p.production_date, p.product_type, p.size, p.lot, p.specimen_no';
     production = await db
-      .prepare('SELECT p.*, r.name AS recipe_name FROM production_records p LEFT JOIN recipes r ON r.id = p.recipe_id WHERE p.id = ?')
+      .prepare(`SELECT ${cols}, r.name AS recipe_name FROM production_records p LEFT JOIN recipes r ON r.id = p.recipe_id WHERE p.id = ?`)
       .bind(record.production_id)
       .first();
-    if (production) {
+    if (production && canViewProduction) {
       const { results: variables } = await db
         .prepare('SELECT variable_key, value_number, value_text FROM production_variables WHERE production_id = ?')
         .bind(record.production_id)

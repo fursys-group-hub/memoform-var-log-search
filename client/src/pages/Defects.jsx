@@ -7,7 +7,7 @@ import { isDirty } from '../lib/dirty.js';
 import { todayLocal } from '../lib/date.js';
 import { markSearchInactive } from '../lib/searchContext.js';
 import { useAuth } from '../lib/authContext.jsx';
-import { PermissionButton } from '../components/PermissionGate.jsx';
+import { PermissionButton, PermissionRequestModal } from '../components/PermissionGate.jsx';
 
 const emptyFilters = { product_type: '', from: '', to: '', defect_type_id: '', status: '', material: '', variable_key: '', value_scope: 'production', variable_value: '', q: '' };
 
@@ -31,7 +31,7 @@ function suggestKey(label) {
 
 // 유사검색·불량 대응 통합 화면(SearchDefects.jsx)의 '불량 대응' 탭으로 쓰인다.
 export function DefectsView() {
-  const { user, can } = useAuth();
+  const { user, can, hasPendingRequest } = useAuth();
   const navigate = useNavigate();
   const [searchParams] = useSearchParams();
   const [types, setTypes] = useState([]);
@@ -58,6 +58,9 @@ export function DefectsView() {
   const [resultsLoading, setResultsLoading] = useState(true);
   const [typeAttempted, setTypeAttempted] = useState(false); // 불량유형 미선택으로 저장이 막혔음
   const initialRef = useRef(null);
+  // 품질검사 불합격에서 자동으로 넘어왔지만 [기록] 권한이 없는 경우 - 작성창을 열지 않고 신청을 안내한다.
+  const [deepLinkDenied, setDeepLinkDenied] = useState(false);
+  const [deepLinkRequestOpen, setDeepLinkRequestOpen] = useState(false);
 
   function resetFilters() { setFilters({ ...emptyFilters }); }
 
@@ -86,6 +89,8 @@ export function DefectsView() {
         await openEdit(existing[0]);
         return;
       }
+      // 새로 기록할 내용이므로 [기록] 권한이 있어야 한다 - 없으면 작성창을 열지 않고 신청을 안내한다.
+      if (!can('defects', 'create')) { setDeepLinkDenied(true); return; }
       const production = await api.get(`/production/${prodId}`).catch(() => null);
       const quality = await api.get(`/quality/${prodId}`).catch(() => []);
       const specs = production?.product_type
@@ -416,6 +421,31 @@ export function DefectsView() {
         </div>
       )}
 
+      {deepLinkDenied && (
+        <div className="modal-backdrop" onClick={() => { setDeepLinkDenied(false); if (returnTo) navigate(returnTo); }}>
+          <div className="modal" onClick={(e) => e.stopPropagation()} style={{ maxWidth: 380 }}>
+            <h2 style={{ color: 'var(--danger)' }}>권한이 없습니다</h2>
+            <p style={{ fontSize: 14 }}>품질검사 불합격에 대한 불량 대응을 기록할 권한이 없어 작성창을 열 수 없습니다. 최종관리자에게 권한을 신청하세요.</p>
+            <div className="modal-actions">
+              <button className="btn-ghost" onClick={() => { setDeepLinkDenied(false); if (returnTo) navigate(returnTo); }}>닫기</button>
+              <button
+                className="btn-primary"
+                onClick={() => !hasPendingRequest('defects', 'create') && setDeepLinkRequestOpen(true)}
+                disabled={hasPendingRequest('defects', 'create')}
+              >
+                {hasPendingRequest('defects', 'create') ? '신청됨 (승인 대기중)' : '권한 신청하기'}
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+      {deepLinkRequestOpen && (
+        <PermissionRequestModal
+          pageKey="defects" action="create"
+          onClose={() => { setDeepLinkRequestOpen(false); setDeepLinkDenied(false); if (returnTo) navigate(returnTo); }}
+        />
+      )}
+
       <ConfirmDialog
         open={confirmClose}
         title="작성 중인 내용이 있습니다"
@@ -445,6 +475,9 @@ export function DefectsView() {
               {detail.production ? (
                 <>
                   <div style={{ fontSize: 13 }}>{detail.production.production_date} · {detail.production.recipe_name || '-'} · {detail.production.size || '-'} · 시편 {detail.production.specimen_no || (detail.production.lot ? `LOT ${detail.production.lot}` : '-')}</div>
+                  {!can('production', 'view') && (
+                    <p className="hint-text" style={{ marginTop: 4 }}>생산기록 열람 권한이 없어 최소 정보만 표시됩니다.</p>
+                  )}
                   {detail.production.recipe_materials?.length > 0 && (
                     <table style={{ marginTop: 8 }}>
                       <thead><tr><th>원료</th><th>투입량</th><th>역할</th></tr></thead>
@@ -485,7 +518,11 @@ export function DefectsView() {
 
             <div className="modal-actions">
               {detail.production_id && (
-                <button className="btn-ghost" onClick={() => { markSearchInactive(); navigate(`/records/${detail.production_id}`); }}>연결 시편 상세로 이동</button>
+                can('production', 'view') ? (
+                  <button className="btn-ghost" onClick={() => { markSearchInactive(); navigate(`/records/${detail.production_id}`); }}>연결 시편 상세로 이동</button>
+                ) : (
+                  <PermissionButton pageKey="production" action="view" className="btn-ghost" onClick={() => {}}>연결 시편 상세로 이동</PermissionButton>
+                )
               )}
               <button className="btn-ghost" onClick={() => setDetail(null)}>닫기</button>
             </div>

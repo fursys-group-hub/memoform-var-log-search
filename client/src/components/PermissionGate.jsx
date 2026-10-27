@@ -9,7 +9,7 @@ function pageLabel(pageKey) {
 }
 
 // 권한이 없을 때 뜨는 공용 팝업 - "권한이 없습니다"를 크게 부각하고, 신청만 할 수 있게 한다.
-function PermissionRequestModal({ pageKey, action, onClose }) {
+export function PermissionRequestModal({ pageKey, action, onClose }) {
   const { requestPermission } = useAuth();
   const [note, setNote] = useState('');
   const [sending, setSending] = useState(false);
