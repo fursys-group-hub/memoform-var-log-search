@@ -1,5 +1,5 @@
 import { createContext, useCallback, useContext, useEffect, useState } from 'react';
-import { api } from '../api/client.js';
+import { api, setForbiddenHandler } from '../api/client.js';
 
 const KEY = 'foamnote:session:token';
 const AuthContext = createContext(null);
@@ -45,6 +45,9 @@ export function AuthProvider({ children }) {
   }, [refreshRequests]);
 
   useEffect(() => { refresh(); }, [refresh]);
+  // 어딘가에서 403을 받으면(다른 곳에서 방금 권한이 회수됐을 수 있음) 권한을 다시 불러온다 -
+  // 화면들은 이미 can()을 그때그때 다시 읽으므로, 이 refresh만으로 저장 버튼 등이 저절로 사라진다.
+  useEffect(() => { setForbiddenHandler(refresh); return () => setForbiddenHandler(null); }, [refresh]);
 
   async function login(username, password) {
     const res = await api.post('/auth/login', { username, password });

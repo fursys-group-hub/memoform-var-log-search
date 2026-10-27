@@ -1,6 +1,12 @@
 // 요청 바디를 직렬화한다. 실수로 이벤트·DOM 객체 등 순환참조가 있는 값을 넘기면
 // JSON.stringify가 터지는데, 그 기술적 오류 문구를 화면에 그대로 보여주지 않고
 // 콘솔에 자세히 남긴 뒤 사용자에게는 이해할 수 있는 안내만 던진다.
+// 403(권한 없음) 응답이 오면 화면이 들고 있는 권한 정보가 오래된 것일 수 있다(다른 곳에서 방금
+// 권한이 회수됨 등). authContext가 로그인 시 자신의 refresh()를 등록해 두면, 여기서 그걸 불러
+// can()이 최신 권한을 반영하게 한다 - client.js는 React를 모르므로 직접 import하지 않고 이 콜백만 쓴다.
+let onForbidden = null;
+export function setForbiddenHandler(fn) { onForbidden = fn; }
+
 function safeStringify(data) {
   if (data === undefined) return undefined;
   try {
@@ -41,6 +47,7 @@ async function request(path, options = {}) {
       try { sessionStorage.removeItem('foamnote:session:token'); } catch {}
       if (!window.location.pathname.startsWith('/login')) window.location.assign('/login');
     }
+    if (res.status === 403) onForbidden?.();
     throw new Error(message);
   }
   if (res.status === 204) return null;

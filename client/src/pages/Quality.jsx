@@ -47,7 +47,9 @@ export default function Quality() {
   const initialRef = useRef(null);
 
   useEffect(() => {
-    api.get('/production?limit=200').then(setRecords).catch(() => {});
+    // 'production' 열람 권한이 없어도 검사 대상을 고를 수 있어야 하므로, 생산기록 전체 조회가 아니라
+    // 'quality' 열람 권한만으로 쓸 수 있는 최소 정보 전용 엔드포인트를 쓴다.
+    api.get('/quality/candidates?limit=200').then(setRecords).catch(() => {});
     api.get('/quality/items').then(setItems).catch(() => {});
     loadPending();
     loadRecent();
@@ -57,12 +59,12 @@ export default function Quality() {
   // 오래됐다는 이유로 숨기지 않는다(오래 쌓인 검사 대기 건도 반드시 보여야 함).
   function loadPending() {
     setPendingLoading(true);
-    api.get('/production?order=created&status=pending&limit=500').then(setPendingRecords).catch(() => {}).finally(() => setPendingLoading(false));
+    api.get('/quality/candidates?order=created&status=pending&limit=500').then(setPendingRecords).catch(() => {}).finally(() => setPendingLoading(false));
   }
   // '완료 포함 전체 보기' 토글용 - 최근 7일간 등록된 발포기록(상태 무관)을 최신 등록순으로.
   function loadRecent() {
     setRecentLoading(true);
-    api.get('/production?order=created&limit=300').then(setRecentRecords).catch(() => {}).finally(() => setRecentLoading(false));
+    api.get('/quality/candidates?order=created&limit=300').then(setRecentRecords).catch(() => {}).finally(() => setRecentLoading(false));
   }
 
   useEffect(() => {
@@ -169,7 +171,7 @@ export default function Quality() {
 
   // 검사상태(미검사/미판정/합격/불합격)가 목록에 바로 반영되도록 저장 후 다시 불러온다.
   function refreshLists() {
-    api.get('/production?limit=200').then(setRecords).catch(() => {});
+    api.get('/quality/candidates?limit=200').then(setRecords).catch(() => {});
     loadPending();
     loadRecent();
   }
@@ -182,6 +184,7 @@ export default function Quality() {
   }
 
   async function save(andNext) {
+    if (!can('quality', 'edit')) return; // 저장 버튼이 사라져도, 어떤 경로로든 호출되면 한 번 더 막는다.
     if (loading) return;
     if (Object.keys(valueErrors).length > 0) { setError('입력값을 확인하세요.'); return; }
     if (blocksPassWhenIncomplete) {
@@ -284,7 +287,7 @@ export default function Quality() {
     if (pickerFilter.from) params.set('from', pickerFilter.from);
     if (pickerFilter.to) params.set('to', pickerFilter.to);
     params.set('limit', '500');
-    api.get(`/production?${params.toString()}`).then(setSearchResults).catch(() => {}).finally(() => setSearchLoading(false));
+    api.get(`/quality/candidates?${params.toString()}`).then(setSearchResults).catch(() => {}).finally(() => setSearchLoading(false));
   }, [filtersActive, pickerFilter.product_type, pickerFilter.lot, pickerFilter.from, pickerFilter.to]);
   // 검색/기간 필터가 없을 때의 기본 화면: 기본은 '검사 대기'(미검사·진행 중) 전체를 기간 제한 없이 보여준다
   // (등록이 오래됐다고 안내 문구를 맞추려고 숨기지 않음). 완료(합격/불합격)까지 포함한 전체를 보려면 토글로
@@ -510,8 +513,15 @@ export default function Quality() {
                   불량 대응 기록 작성
                 </button>
               )}
-              {hasAnyResult && can('quality', 'delete') && <button className="btn-danger" onClick={() => setConfirmDeleteAll(true)} disabled={saving}>검사결과 전체 삭제</button>}
+              {hasAnyResult && (
+                <PermissionButton pageKey="quality" action="delete" className="btn-danger" onClick={() => setConfirmDeleteAll(true)} disabled={saving}>검사결과 전체 삭제</PermissionButton>
+              )}
             </div>
+          )}
+          {!can('quality', 'edit') && isDirty(initialRef.current, { values, header }) && (
+            <p className="hint-text" style={{ color: 'var(--danger)' }}>
+              편집 중 권한이 회수되어 더 이상 저장할 수 없습니다. 입력한 내용은 지워지지 않았으니 필요하면 복사해 두세요.
+            </p>
           )}
           <div className="page-actions">
             <PermissionButton pageKey="quality" action="edit" onClick={() => save(false)} disabled={saving}>{saving ? '저장 중…' : '저장'}</PermissionButton>

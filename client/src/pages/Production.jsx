@@ -64,6 +64,14 @@ export default function Production() {
   const [materials, setMaterials] = useState([]);
   const [varDefs, setVarDefs] = useState([]);
   const [editing, setEditing] = useState(null);
+  // 새 기록은 '기록' 권한, 기존 기록 수정은 '수정' 권한 - 지금 열려 있는 폼이 어느 쪽인지에 맞춰 검사한다.
+  const canActOnProduction = editing?.id ? can('production', 'edit') : can('production', 'create');
+  // 편집 중에 권한이 회수되면 true - 입력은 지우지 않고(복사할 수 있게) 저장 버튼만 숨긴다.
+  const [revokedMidEdit, setRevokedMidEdit] = useState(false);
+  const hadPermAtOpenRef = useRef(true);
+  useEffect(() => {
+    if (editing && hadPermAtOpenRef.current && !canActOnProduction) setRevokedMidEdit(true);
+  }, [canActOnProduction, editing]);
   const [revisions, setRevisions] = useState(null);
   const [error, setError] = useState('');
   const [saving, setSaving] = useState(false);
@@ -197,6 +205,7 @@ export default function Production() {
   }
 
   function openBomEditor(materialId, materialName) {
+    if (!canActOnProduction) return; // 저장할 수 없는 상태(열람 전용·권한 회수)에서는 하위 편집도 막는다.
     setBomError('');
     const existing = effectiveBom(materialId) || [];
     const rows = existing.map((c) => ({ material_id: c.component_material_id, name: c.component_name, amount: c.amount, unit: fixedWeightUnit(c.unit) }));
@@ -257,6 +266,7 @@ export default function Production() {
 
   // 하위 항목은 이미 등록된 원료만 참조하며, 이 생산기록에만 반영된다(저장할 때 함께 저장).
   async function saveBomDraft() {
+    if (!canActOnProduction) return;
     const rows = bomDraft.rows.filter((r) => r.name.trim() && r.amount !== '');
     const seen = new Set();
     const dupNames = new Set();
@@ -327,6 +337,8 @@ export default function Production() {
   const recentSizes = useMemo(() => [...new Set(records.map((r) => r.size).filter(Boolean))], [records]);
   function openNew(prefill) {
     editRequestRef.current += 1;
+    hadPermAtOpenRef.current = can('production', 'create');
+    setRevokedMidEdit(false);
     // 기록자는 로그인한 사용자 이름으로 고정된다(서버도 요청 값과 무관하게 user.name을 그대로 쓴다).
     const base = { ...emptyForm, worker: user.name };
     const form = prefill ? { ...base, ...prefill, materials: prefill.materials || [emptyRow()] } : { ...base, materials: [emptyRow()] };
@@ -464,6 +476,8 @@ export default function Production() {
     // 수정 권한이 없으면(주소 직접 입력·?open= 딥링크 등 어떤 경로로 호출돼도) 수정 폼을 절대 열지 않고
     // 상세보기(읽기 전용) 팝업으로 대신 보여준다 - 버튼을 숨기는 것과 별개로 이 함수 자체를 막아야 한다.
     if (!can('production', 'edit')) { setDetailId(row.id); return; }
+    hadPermAtOpenRef.current = true;
+    setRevokedMidEdit(false);
     const requestId = ++editRequestRef.current;
     setLoadingEdit(true);
     setEditing(null);
@@ -851,6 +865,7 @@ export default function Production() {
     : null;
 
   async function save() {
+    if (!canActOnProduction) return; // 저장 버튼이 사라져도, 어떤 경로로든 호출되면 한 번 더 막는다.
     if (!editing.production_date) { setError('생산일자를 입력하세요.'); focusFirstError(); return; }
     const productTypeMissing = !editing.product_type || !editing.product_type.trim();
     if (productTypeMissing || !hasValidMaterialRow) {
@@ -973,7 +988,7 @@ export default function Production() {
           <div style={{ display: 'flex', gap: 6, marginTop: 4, flexWrap: 'wrap' }}>
             <PermissionButton pageKey="production" action="edit" className="btn-ghost" onClick={() => openEdit(r)}>수정</PermissionButton>
             <button className="btn-ghost" onClick={() => openRevisions(r)}>이력</button>
-            {can('production', 'delete') && <button className="btn-danger" onClick={() => requestRemove(r)}>삭제</button>}
+            <PermissionButton pageKey="production" action="delete" className="btn-danger" onClick={() => requestRemove(r)}>삭제</PermissionButton>
           </div>
         </details>
       </span>
@@ -1061,6 +1076,11 @@ export default function Production() {
         <div className="modal-backdrop" onClick={requestClose}>
           <div className="modal" ref={modalRef} onClick={(e) => e.stopPropagation()}>
             <h2>{editing.id ? '생산기록 수정' : '생산기록 등록'}</h2>
+            {revokedMidEdit && (
+              <p className="hint-text" style={{ color: 'var(--danger)', marginTop: -6 }}>
+                편집 중 권한이 회수되어 더 이상 저장할 수 없습니다. 입력한 내용은 지워지지 않았으니 필요하면 복사해 두세요.
+              </p>
+            )}
 
             <div className="section-title">기본정보</div>
             {isMobile && (
@@ -1406,8 +1426,8 @@ export default function Production() {
                   투입 미확인 - 위 안내에서 확인하거나 수정하세요
                 </span>
               )}
-              <button className="btn-ghost" onClick={requestClose} disabled={saving}>취소</button>
-              <button className="btn-primary" onClick={save} disabled={saving}>{saving ? '기록 중…' : '기록하기'}</button>
+              <button className="btn-ghost" onClick={requestClose} disabled={saving}>{canActOnProduction ? '취소' : '닫기'}</button>
+              {canActOnProduction && <button className="btn-primary" onClick={save} disabled={saving}>{saving ? '기록 중…' : '기록하기'}</button>}
             </div>
           </div>
         </div>

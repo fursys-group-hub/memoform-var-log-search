@@ -988,7 +988,7 @@ export default function BlendCalculator() {
                           <button className="btn-ghost" onClick={() => loadFromHistory(row)}>이 조건으로 새 계산</button>
                           <button className="btn-ghost" onClick={() => downloadFromLogRow(row)}>PNG 다운로드</button>
                           {can('blend_board', 'create') && <button className="btn-ghost" onClick={() => openRegisterForLogRow(row)} disabled={(row.results || []).every((r) => r.polKg == null)}>메인 배합판에 등록</button>}
-                          {can('blend_calc', 'delete') && <button className="btn-danger" onClick={() => { setConfirmDeleteCalc(row); setDeleteCalcReason(''); }}>삭제</button>}
+                          <PermissionButton pageKey="blend_calc" action="delete" className="btn-danger" onClick={() => { setConfirmDeleteCalc(row); setDeleteCalcReason(''); }}>삭제</PermissionButton>
                         </div>
                       </td>
                     </tr>
@@ -1013,7 +1013,7 @@ export default function BlendCalculator() {
                     <button className="btn-ghost" onClick={() => loadFromHistory(row)}>이 조건으로 새 계산</button>
                     <button className="btn-ghost" onClick={() => downloadFromLogRow(row)}>PNG 다운로드</button>
                     {can('blend_board', 'create') && <button className="btn-ghost" onClick={() => openRegisterForLogRow(row)} disabled={(row.results || []).every((r) => r.polKg == null)}>메인 배합판에 등록</button>}
-                    {can('blend_calc', 'delete') && <button className="btn-danger" onClick={() => { setConfirmDeleteCalc(row); setDeleteCalcReason(''); }}>삭제</button>}
+                    <PermissionButton pageKey="blend_calc" action="delete" className="btn-danger" onClick={() => { setConfirmDeleteCalc(row); setDeleteCalcReason(''); }}>삭제</PermissionButton>
                   </div>
                 </div>
               ))}

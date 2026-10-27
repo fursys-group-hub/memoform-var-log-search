@@ -8,6 +8,7 @@ import { toKstDateString, kstDaysAgoDateString } from '../lib/kstDate.js';
 import { qualityStatusLabel, qualityStatusClass } from '../lib/qualityStatus.js';
 import { loadSearchContext, saveSearchContext, markSearchInactive } from '../lib/searchContext.js';
 import { sumByRole, POLYOL_ROLES, MDI_ROLES, computeLiquidRatioValue } from '../lib/foam.js';
+import { useAuth } from '../lib/authContext.jsx';
 
 const today = todayLocal;
 
@@ -36,6 +37,9 @@ let pageCache = persisted ? { ...persisted, results: null, comparedKeys: [], mod
 
 // 유사검색·불량 대응 통합 화면(SearchDefects.jsx)의 '유사검색' 탭으로 쓰인다.
 export function SearchView() {
+  const { can } = useAuth();
+  const canViewProduction = can('production', 'view');
+  const [summaryRow, setSummaryRow] = useState(null); // 생산기록 열람 권한이 없을 때 - 상세로 이동 대신 보여줄 요약
   const navigate = useNavigate();
   const [searchParams, setSearchParams] = useSearchParams();
   const [varDefs, setVarDefs] = useState([]);
@@ -71,8 +75,10 @@ export function SearchView() {
     api.get('/quality/items').then(setQualityItems).catch(() => {});
     api.get('/defects/types').then(setDefectTypes).catch(() => {});
     // 검색 전 기본 화면: 품질검사와 동일하게 최근 7일간 '등록'된 발포기록을 최신 등록순으로 보여준다.
+    // 'production' 열람 권한이 없어도 쓸 수 있도록, 생산기록 전체가 아니라 'search' 열람 권한만으로
+    // 쓸 수 있는 최소 정보 전용 엔드포인트를 쓴다.
     setRecentLoading(true);
-    api.get('/production?order=created&limit=300').then(setRecentRecords).catch(() => {}).finally(() => setRecentLoading(false));
+    api.get('/search/recent?order=created&limit=300').then(setRecentRecords).catch(() => {}).finally(() => setRecentLoading(false));
   }, []);
 
   // 불량 항목 선택지 - 품질검사 이상여부 항목 + 불량유형을 합치고, 같은 이름은 한 번만 보여준다.
@@ -104,6 +110,9 @@ export function SearchView() {
     { key: 'status', label: '검사 상태', render: (r) => <span className={`badge ${qualityStatusClass(r)}`}>{qualityStatusLabel(r)}</span> },
   ];
   function goToRecent(id) {
+    // 'production' 열람 권한이 없으면 상세 화면 자체에 못 들어가므로, 이미 가진 최소 정보로 만든
+    // 요약 팝업만 보여준다(생산기록 전체 조회로 이어지는 이동은 하지 않음).
+    if (!canViewProduction) { setSummaryRow(recentListRows.find((r) => r.id === id) || null); return; }
     markSearchInactive(); // 검색 결과가 아니라 최근 목록에서 들어왔으므로, 상세화면 뒤로가기는 '기록 목록으로'가 되게 한다.
     navigate(`/records/${id}`);
   }
@@ -379,7 +388,7 @@ export function SearchView() {
           {zeroWeight && <p style={{ fontSize: 13, color: 'var(--danger)' }}>선택한 변수의 중요도가 모두 0이라 유사도 순위를 계산할 수 없어 목록만 표시합니다.</p>}
           {results.length === 0 && <div className="empty">일치하는 기록이 없습니다. 조건을 줄이거나 [조건 초기화] 후 다시 검색해보세요.</div>}
           {results.map((r) => (
-            <div className="result-item" key={r.id} onClick={() => goTo(`/records/${r.id}`)}>
+            <div className="result-item" key={r.id} onClick={() => (canViewProduction ? goTo(`/records/${r.id}`) : setSummaryRow(r))}>
               <div style={{ display: 'flex', justifyContent: 'space-between' }}>
                 <span>
                   {r.production_date} · {r.product_type || '-'} · 시편 {r.specimen_no || r.lot || '-'}
@@ -419,6 +428,37 @@ export function SearchView() {
               )}
             </div>
           ))}
+        </div>
+      )}
+
+      {summaryRow && (
+        <div className="modal-backdrop" onClick={() => setSummaryRow(null)}>
+          <div className="modal" onClick={(e) => e.stopPropagation()} style={{ maxWidth: 420 }}>
+            <h2>검색 결과 요약</h2>
+            <p className="hint-text">생산기록 열람 권한이 없어 상세 화면 대신, 검색 결과에 이미 나온 정보만 모아 보여줍니다.</p>
+            <div className="detail-kv-row"><span className="k">발포일</span><span>{summaryRow.production_date}</span></div>
+            <div className="detail-kv-row"><span className="k">제품구분</span><span>{summaryRow.product_type || '-'}</span></div>
+            <div className="detail-kv-row"><span className="k">시편번호</span><span>{summaryRow.specimen_no || (summaryRow.lot ? `LOT ${summaryRow.lot}` : '-')}</span></div>
+            {summaryRow.recipe_name_snapshot && <div className="detail-kv-row"><span className="k">레시피</span><span>{summaryRow.recipe_name_snapshot}</span></div>}
+            {(summaryRow.pass_fail || summaryRow.quality_pass_fail) && (
+              <div className="detail-kv-row"><span className="k">검사 결과</span><span>{summaryRow.pass_fail || summaryRow.quality_pass_fail}</span></div>
+            )}
+            {summaryRow.matched_keys?.length > 0 && (
+              <div className="detail-kv-row"><span className="k">비교 변수</span><span>{summaryRow.matched_keys.join(', ')}</span></div>
+            )}
+            {summaryRow.score != null && (
+              <div className="detail-kv-row"><span className="k">유사도 점수</span><span>{summaryRow.score.toFixed(2)}{summaryRow.basis === 'recipe_reference' ? ' (참고값 포함)' : ''}</span></div>
+            )}
+            {summaryRow.defect_match?.length > 0 && (
+              <div className="detail-kv-row">
+                <span className="k">불량 대응</span>
+                <span>{summaryRow.defect_match.map((m) => m.label).join(', ')}</span>
+              </div>
+            )}
+            <div className="modal-actions">
+              <button className="btn-ghost" onClick={() => setSummaryRow(null)}>닫기</button>
+            </div>
+          </div>
         </div>
       )}
     </div>

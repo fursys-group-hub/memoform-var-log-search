@@ -41,6 +41,14 @@ export function DefectsView() {
   const [results, setResults] = useState([]);
   const [filters, setFilters] = useState({ ...emptyFilters });
   const [editing, setEditing] = useState(null);
+  // 새 기록은 '기록' 권한, 기존 기록 수정은 '수정' 권한.
+  const canActOnDefect = editing?.id ? can('defects', 'edit') : can('defects', 'create');
+  // 편집 중에 권한이 회수되면 true - 입력은 지우지 않고(복사할 수 있게) 저장 버튼만 숨긴다.
+  const [revokedMidEdit, setRevokedMidEdit] = useState(false);
+  const hadPermAtOpenRef = useRef(true);
+  useEffect(() => {
+    if (editing && hadPermAtOpenRef.current && !canActOnDefect) setRevokedMidEdit(true);
+  }, [canActOnDefect, editing]);
   const [detail, setDetail] = useState(null);
   const [newTypeLabel, setNewTypeLabel] = useState('');
   const [error, setError] = useState('');
@@ -114,6 +122,8 @@ export function DefectsView() {
         defect_type_id: matchedType ? String(matchedType.id) : '',
         description,
       };
+      hadPermAtOpenRef.current = can('defects', 'create');
+      setRevokedMidEdit(false);
       initialRef.current = form;
       setEditing(form);
     })();
@@ -128,7 +138,14 @@ export function DefectsView() {
     ? `/records/${searchParams.get('production_id')}`
     : null;
 
-  function openNew() { const form = { ...emptyForm, author: user.name }; initialRef.current = form; setEditing(form); setTypeAttempted(false); }
+  function openNew() {
+    hadPermAtOpenRef.current = can('defects', 'create');
+    setRevokedMidEdit(false);
+    const form = { ...emptyForm, author: user.name };
+    initialRef.current = form;
+    setEditing(form);
+    setTypeAttempted(false);
+  }
 
   function closeEditing() {
     if (returnTo) { navigate(returnTo); return; }
@@ -161,6 +178,8 @@ export function DefectsView() {
         ? d.variable_changes.map((v) => ({ display: varLabelByKey[v.variable_key] || v.variable_key, before_value: v.before_value || '', after_value: v.after_value || '' }))
         : [{ display: '', before_value: '', after_value: '' }],
     };
+    hadPermAtOpenRef.current = can('defects', 'edit');
+    setRevokedMidEdit(false);
     initialRef.current = form;
     setEditing(form);
     setTypeAttempted(false);
@@ -191,6 +210,7 @@ export function DefectsView() {
   }
 
   async function save() {
+    if (!canActOnDefect) return; // 저장 버튼이 사라져도, 어떤 경로로든 호출되면 한 번 더 막는다.
     if (!editing.occurred_at) { setError('발생일을 입력하세요.'); return; }
     if (!editing.defect_type_id) {
       setTypeAttempted(true);
@@ -230,7 +250,7 @@ export function DefectsView() {
     { key: 'actions', label: '', render: (r) => (
       <span style={{ display: 'flex', gap: 6 }}>
         <PermissionButton pageKey="defects" action="edit" className="btn-ghost" onClick={(e) => { e.stopPropagation(); openEdit(r); }}>수정</PermissionButton>
-        {can('defects', 'delete') && <button className="btn-danger" onClick={(e) => { e.stopPropagation(); setConfirmDelete(r); }}>삭제</button>}
+        <PermissionButton pageKey="defects" action="delete" className="btn-danger" onClick={(e) => { e.stopPropagation(); setConfirmDelete(r); }}>삭제</PermissionButton>
       </span>
     ) },
   ];
@@ -296,6 +316,11 @@ export function DefectsView() {
         <div className="modal-backdrop" onClick={requestClose}>
           <div className="modal" onClick={(e) => e.stopPropagation()}>
             <h2>{editing.id ? '불량 대응 수정' : '새 불량 대응 기록'}</h2>
+            {revokedMidEdit && (
+              <p className="hint-text" style={{ color: 'var(--danger)', marginTop: -6 }}>
+                편집 중 권한이 회수되어 더 이상 저장할 수 없습니다. 입력한 내용은 지워지지 않았으니 필요하면 복사해 두세요.
+              </p>
+            )}
             <div className="grid grid-2">
               <div className="field"><label>발생일</label><input type="date" value={editing.occurred_at} onChange={(e) => updateField('occurred_at', e.target.value)} /></div>
               <div className="field"><label>제품</label><input value={editing.product_type} onChange={(e) => updateField('product_type', e.target.value)} /></div>
@@ -384,8 +409,8 @@ export function DefectsView() {
             </details>
 
             <div className="modal-actions sticky">
-              <button className="btn-ghost" onClick={requestClose} disabled={saving}>취소</button>
-              <button className="btn-primary" onClick={save} disabled={saving}>{saving ? '저장 중…' : '저장'}</button>
+              <button className="btn-ghost" onClick={requestClose} disabled={saving}>{canActOnDefect ? '취소' : '닫기'}</button>
+              {canActOnDefect && <button className="btn-primary" onClick={save} disabled={saving}>{saving ? '저장 중…' : '저장'}</button>}
             </div>
           </div>
         </div>

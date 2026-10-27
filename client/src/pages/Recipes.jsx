@@ -34,12 +34,18 @@ const emptyBomRow = () => ({ material_id: '', name: '', amount: '', unit: 'kg' }
 
 export default function Recipes() {
   const { can } = useAuth();
-  const canEditRecipe = can('recipes', 'edit');
   const [searchParams, setSearchParams] = useSearchParams();
   const [recipes, setRecipes] = useState([]);
   const [materials, setMaterials] = useState([]);
   const [q, setQ] = useState('');
   const [editing, setEditing] = useState(null);
+  // 새 레시피는 '기록' 권한, 기존 레시피 수정은 '수정' 권한 - 둘을 혼동하면 기록 권한만 있는 계정이
+  // 새 레시피를 열자마자 '읽기 전용'으로 잠겨 버린다(실제로는 저장할 수 있어야 함).
+  const canActOnRecipe = editing?.id ? can('recipes', 'edit') : can('recipes', 'create');
+  // 편집 중(저장 가능한 상태로 열었음)에 권한이 회수되면 true - '처음부터 열람 전용'과 달리 입력은
+  // 그대로 두고(복사할 수 있게) 저장 버튼만 숨긴다. hadPermAtOpenRef는 열 때의 권한을 기억해 둔다.
+  const [revokedMidEdit, setRevokedMidEdit] = useState(false);
+  const hadPermAtOpenRef = useRef(true);
   const [error, setError] = useState('');
   const [saved, setSaved] = useState(false);
   const [saving, setSaving] = useState(false);
@@ -56,6 +62,11 @@ export default function Recipes() {
   const [blendPreview, setBlendPreview] = useState(null); // { results, polKg, mdiKg } - [재계산 적용] 전까지는 미리보기만
   const editRequestRef = useRef(0);
   const initialRef = useRef(null);
+
+  // 열었을 때는 저장 가능했는데(hadPermAtOpenRef) 그 사이 권한이 회수되면 한 번만 revokedMidEdit를 켠다.
+  useEffect(() => {
+    if (editing && hadPermAtOpenRef.current && !canActOnRecipe) setRevokedMidEdit(true);
+  }, [canActOnRecipe, editing]);
 
   function load() {
     setListLoading(true);
@@ -101,7 +112,7 @@ export default function Recipes() {
 
   function openBomEditor(materialId, materialName) {
     // 버튼이 inert로 막혀 있어도, 혹시 다른 경로로 이 함수가 불려도 한 번 더 막는다(수정 권한 없으면 열람 전용).
-    if (!canEditRecipe) return;
+    if (!canActOnRecipe) return;
     setBomError('');
     const existing = effectiveBom(materialId) || [];
     const rows = existing.map((c) => ({ material_id: c.component_material_id, name: c.component_name, amount: c.amount, unit: fixedWeightUnit(c.unit) }));
@@ -166,7 +177,7 @@ export default function Recipes() {
   // 서버에 바로 저장하지 않고 이 레시피의 편집 상태(subOverrides)에만 반영한다 - 레시피를 저장할 때
   // 함께 저장되며, 다른 레시피나 원료 기준값에는 영향을 주지 않는다.
   async function saveBomDraft() {
-    if (!canEditRecipe) return; // openBomEditor와 동일하게, 열람 전용 계정은 실제로 반영하지 못하게 한 번 더 막는다.
+    if (!canActOnRecipe) return; // openBomEditor와 동일하게, 열람 전용 계정은 실제로 반영하지 못하게 한 번 더 막는다.
     const rows = bomDraft.rows.filter((r) => r.name.trim() && r.amount !== '');
     const seen = new Set();
     const dupNames = new Set();
@@ -206,6 +217,8 @@ export default function Recipes() {
     setRatioCandidate(null);
     setBlendError('');
     setBlendPreview(null);
+    hadPermAtOpenRef.current = can('recipes', 'create');
+    setRevokedMidEdit(false);
     const form = { ...emptyForm, materials: [emptyRow()] };
     initialRef.current = form;
     setEditing(form);
@@ -233,6 +246,8 @@ export default function Recipes() {
     setSaved(false);
     setBlendError('');
     setBlendPreview(null);
+    hadPermAtOpenRef.current = can('recipes', 'edit');
+    setRevokedMidEdit(false);
     setLoadingEdit(true);
     setEditing(null);
     const detail = await api.get(`/recipes/${row.id}`);
@@ -445,6 +460,7 @@ export default function Recipes() {
   const hasSizeTargetError = Object.keys(sizeTargetErrors).length > 0;
 
   async function save() {
+    if (!canActOnRecipe) return; // 저장 버튼이 사라져도, 어떤 경로로든 호출되면 한 번 더 막는다.
     setError('');
     setSaved(false);
     if (!editing.product_type.trim()) { setError('제품구분을 입력하세요.'); return; }
@@ -518,7 +534,7 @@ export default function Recipes() {
       <span style={{ display: 'flex', gap: 6 }}>
         {can('recipes', 'create') && <button className="btn-ghost" onClick={(e) => { e.stopPropagation(); copyRow(r); }}>복사</button>}
         <PermissionButton pageKey="recipes" action="edit" className="btn-ghost" onClick={(e) => { e.stopPropagation(); openEdit(r); }}>수정</PermissionButton>
-        {can('recipes', 'delete') && <button className="btn-danger" onClick={(e) => { e.stopPropagation(); requestRemove(r); }}>삭제</button>}
+        <PermissionButton pageKey="recipes" action="delete" className="btn-danger" onClick={(e) => { e.stopPropagation(); requestRemove(r); }}>삭제</PermissionButton>
       </span>
     ) },
   ];
@@ -552,11 +568,22 @@ export default function Recipes() {
       {editing && (
         <div className="modal-backdrop" onClick={requestClose}>
           <div className="modal" onClick={(e) => e.stopPropagation()}>
-            <h2>{!canEditRecipe ? '레시피 상세' : editing.id ? '레시피 수정' : '새 레시피'}</h2>
-            {!canEditRecipe && <p className="hint-text" style={{ color: 'var(--danger)', marginTop: -6 }}>열람 전용입니다 - 수정 권한이 없어 읽기만 가능합니다.</p>}
+            <h2>{!canActOnRecipe ? '레시피 상세' : editing.id ? '레시피 수정' : '새 레시피'}</h2>
+            {revokedMidEdit ? (
+              <p className="hint-text" style={{ color: 'var(--danger)', marginTop: -6 }}>
+                편집 중 권한이 회수되어 더 이상 저장할 수 없습니다. 입력한 내용은 지워지지 않았으니 필요하면 복사해 두세요.
+              </p>
+            ) : !canActOnRecipe && (
+              <p className="hint-text" style={{ color: 'var(--danger)', marginTop: -6 }}>열람 전용입니다 - 수정 권한이 없어 읽기만 가능합니다.</p>
+            )}
             {/* pointer-events만으로는 Tab+Enter/Space 같은 키보드 조작으로 내부 버튼(하위 항목 편집 등)이
-                그대로 실행될 수 있었다 - inert를 추가해 포커스·키보드 입력까지 이 영역 전체를 막는다. */}
-            <div style={canEditRecipe ? undefined : { pointerEvents: 'none', opacity: 0.85 }} inert={canEditRecipe ? undefined : ''}>
+                그대로 실행될 수 있었다 - inert를 추가해 포커스·키보드 입력까지 이 영역 전체를 막는다.
+                단, 편집 중 권한이 회수된 경우(revokedMidEdit)는 입력을 복사할 수 있어야 하므로 잠그지
+                않는다(저장 버튼만 사라지고, save()/하위 편집 함수들이 한 번 더 막아 실제 반영은 안 됨). */}
+            <div
+              style={!canActOnRecipe && !revokedMidEdit ? { pointerEvents: 'none', opacity: 0.85 } : undefined}
+              inert={!canActOnRecipe && !revokedMidEdit ? '' : undefined}
+            >
             <div className="grid grid-2">
               <div className="field">
                 <label>제품구분</label>
@@ -752,8 +779,8 @@ export default function Recipes() {
             </div>
 
             <div className="modal-actions sticky">
-              <button className="btn-ghost" onClick={requestClose} disabled={saving}>{canEditRecipe ? '취소' : '닫기'}</button>
-              {canEditRecipe && <button className="btn-primary" onClick={save} disabled={saving}>{saving ? '저장 중…' : '저장'}</button>}
+              <button className="btn-ghost" onClick={requestClose} disabled={saving}>{canActOnRecipe ? '취소' : '닫기'}</button>
+              {canActOnRecipe && <button className="btn-primary" onClick={save} disabled={saving}>{saving ? '저장 중…' : '저장'}</button>}
             </div>
           </div>
         </div>

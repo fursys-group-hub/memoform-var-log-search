@@ -111,6 +111,22 @@ async function attachDefectMatches(db, ids, { exact, q }) {
   return matches;
 }
 
+// 검색 전 '최근 7일 등록된 발포기록' 기본 화면용 - 'production' 열람 권한 없이 'search' 열람 권한만으로
+// 쓸 수 있다. quality/candidates와 동일하게, 시편을 식별하는 최소 정보 + 검사상태만 돌려준다.
+app.get('/recent', requirePermission('search', 'view'), async (c) => {
+  const limit = Math.min(Number(c.req.query('limit')) || 300, 500);
+  const orderByCreated = c.req.query('order') === 'created';
+  const orderClause = orderByCreated ? 'ORDER BY p.created_at DESC, p.id DESC' : 'ORDER BY p.production_date DESC, p.id DESC';
+  const { results } = await c.env.DB.prepare(
+    `SELECT p.id, p.production_date, p.created_at, p.product_type, p.specimen_no, p.lot,
+       (SELECT COUNT(*) FROM quality_results qr WHERE qr.production_id = p.id) AS quality_result_count,
+       (SELECT qr.value_text FROM quality_results qr JOIN quality_items qi ON qi.id = qr.quality_item_id
+          WHERE qr.production_id = p.id AND qi.key = 'pass_fail' AND qr.value_text IS NOT NULL AND qr.value_text != '' LIMIT 1) AS quality_pass_fail
+     FROM production_records p ${orderClause} LIMIT ?`
+  ).bind(limit).all();
+  return c.json(results);
+});
+
 // AI/ML 미사용: 변수별 차이(정규화) x 가중치로 유사도 점수를 계산한다.
 // rawScore = sum(weight_i * similarity_i) / sum(matched weight_i)  (양쪽 다 값이 있는 변수만)
 // coverage = sum(matched weight_i) / sum(요청한 모든 변수의 weight_i)  -- 누락값이 많은 기록이

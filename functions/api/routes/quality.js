@@ -12,6 +12,42 @@ app.get('/items', requirePermission('quality', 'view'), async (c) => {
   return c.json(results);
 });
 
+// 검사 대상 선택용 - 'production' 열람 권한 없이 'quality' 열람 권한만으로 쓸 수 있다. 생산기록의
+// 배합·조건·메모 등 민감한 내용은 빼고, 시편을 고르는 데 필요한 최소 정보(날짜·제품·시편번호·검사상태)만
+// 돌려준다(GET /production과 같은 필터를 쓰지만 SELECT 컬럼을 의도적으로 제한한다).
+app.get('/candidates', requirePermission('quality', 'view'), async (c) => {
+  const from = c.req.query('from');
+  const to = c.req.query('to');
+  const productType = c.req.query('product_type');
+  const q = c.req.query('q');
+  const status = c.req.query('status');
+  const limit = Math.min(Number(c.req.query('limit')) || 100, 500);
+  const orderByCreated = c.req.query('order') === 'created';
+  const conditions = [];
+  const params = [];
+  if (from) { conditions.push('p.production_date >= ?'); params.push(from); }
+  if (to) { conditions.push('p.production_date <= ?'); params.push(to); }
+  if (productType) { conditions.push('p.product_type = ?'); params.push(productType); }
+  if (q) { conditions.push('(p.specimen_no LIKE ? OR p.lot LIKE ?)'); params.push(`%${q}%`, `%${q}%`); }
+  if (status === 'pending') {
+    conditions.push(`NOT EXISTS (
+      SELECT 1 FROM quality_results qr JOIN quality_items qi ON qi.id = qr.quality_item_id
+      WHERE qr.production_id = p.id AND qi.key = 'pass_fail' AND qr.value_text IS NOT NULL AND qr.value_text != ''
+    )`);
+  }
+  const where = conditions.length ? `WHERE ${conditions.join(' AND ')}` : '';
+  const orderClause = orderByCreated ? 'ORDER BY p.created_at DESC, p.id DESC' : 'ORDER BY p.production_date DESC, p.id DESC';
+  const { results } = await c.env.DB.prepare(
+    `SELECT p.id, p.production_date, p.product_type, p.specimen_no, p.lot, r.name AS recipe_name,
+       (SELECT COUNT(*) FROM quality_results qr WHERE qr.production_id = p.id) AS quality_result_count,
+       (SELECT qr.value_text FROM quality_results qr JOIN quality_items qi ON qi.id = qr.quality_item_id
+          WHERE qr.production_id = p.id AND qi.key = 'pass_fail' AND qr.value_text IS NOT NULL AND qr.value_text != '' LIMIT 1) AS quality_pass_fail
+     FROM production_records p LEFT JOIN recipes r ON r.id = p.recipe_id
+     ${where} ${orderClause} LIMIT ?`
+  ).bind(...params, limit).all();
+  return c.json(results);
+});
+
 app.get('/:productionId', requirePermission('quality', 'view'), async (c) => {
   const productionId = c.req.param('productionId');
   const { results } = await c.env.DB

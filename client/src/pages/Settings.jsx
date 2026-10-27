@@ -8,6 +8,7 @@ import { ROLE_SUGGESTIONS } from '../lib/foam.js';
 import { fixedWeightUnit, isNonMassUnit, WEIGHT_STEP } from '../lib/units.js';
 import { BOARD_PRODUCTS, BOARD_SEASONS } from '../lib/blendBoard.js';
 import { useAuth } from '../lib/authContext.jsx';
+import { PermissionButton } from '../components/PermissionGate.jsx';
 import { formatKg } from '../lib/units.js';
 import { formatKstDisplay } from '../lib/kstDate.js';
 
@@ -188,7 +189,7 @@ function ReactivatePanel({ can }) {
                   <td>
                     <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
                       {can('recipes', 'edit') && <button className="btn-ghost" onClick={() => reactivateRecipe(r)}>재활성화</button>}
-                      {can('recipes', 'purge') && <button className="btn-danger" onClick={() => setConfirmPurge(r)}>최종 삭제</button>}
+                      <PermissionButton pageKey="recipes" action="purge" className="btn-danger" onClick={() => setConfirmPurge(r)}>최종 삭제</PermissionButton>
                     </div>
                   </td>
                 </tr>
@@ -218,7 +219,7 @@ function ReactivatePanel({ can }) {
                     <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
                       <button className="btn-ghost" onClick={() => setCalcDetail(row)}>상세</button>
                       {can('blend_calc', 'edit') && <button className="btn-primary" onClick={() => restoreCalc(row)}>복원</button>}
-                      {can('blend_calc', 'purge') && <button className="btn-danger" onClick={() => setConfirmCalcPurge(row)}>최종 삭제</button>}
+                      <PermissionButton pageKey="blend_calc" action="purge" className="btn-danger" onClick={() => setConfirmCalcPurge(row)}>최종 삭제</PermissionButton>
                     </div>
                   </td>
                 </tr>
@@ -526,7 +527,7 @@ function MaterialsPanel({ can }) {
                   {can('materials', 'edit') && <button className="btn-ghost" onClick={() => openEditMaterial(m)}>수정</button>}
                   {can('materials', 'edit') && <button className="btn-ghost" onClick={() => openBaseline(m)}>하위 기준값</button>}
                   {can('materials', 'edit') && <button className="btn-ghost" onClick={() => toggleActive(m)}>{m.is_active ? '중지' : '재사용'}</button>}
-                  {can('materials', 'delete') && <button className="btn-danger" onClick={() => setConfirmTarget(m)}>삭제</button>}
+                  <PermissionButton pageKey="materials" action="delete" className="btn-danger" onClick={() => setConfirmTarget(m)}>삭제</PermissionButton>
                 </td>
               </tr>
             ))}
@@ -551,7 +552,7 @@ function MaterialsPanel({ can }) {
               {can('materials', 'edit') && <button className="btn-ghost" onClick={() => applyRole(m)}>역할 적용</button>}
               {can('materials', 'edit') && <button className="btn-ghost" onClick={() => openEditMaterial(m)}>수정</button>}
               {can('materials', 'edit') && <button className="btn-ghost" onClick={() => toggleActive(m)}>{m.is_active ? '중지' : '재사용'}</button>}
-              {can('materials', 'delete') && <button className="btn-danger" onClick={() => setConfirmTarget(m)}>삭제</button>}
+              <PermissionButton pageKey="materials" action="delete" className="btn-danger" onClick={() => setConfirmTarget(m)}>삭제</PermissionButton>
             </div>
           </div>
         ))}
@@ -1096,7 +1097,7 @@ function FoamSizePanel({ can }) {
             {corrections.map((c) => (
               <tr key={c.id}>
                 <td>{c.product_type}</td><td>{c.size}</td><td>{c.factor}</td><td>{c.measured_at || '-'}</td><td>{c.note || '-'}</td>
-                <td>{can('settings.foam_size', 'delete') && <button className="btn-danger" onClick={() => removeCorrection(c.id)}>삭제</button>}</td>
+                <td><PermissionButton pageKey="settings.foam_size" action="delete" className="btn-danger" onClick={() => removeCorrection(c.id)}>삭제</PermissionButton></td>
               </tr>
             ))}
           </tbody>
@@ -1109,7 +1110,7 @@ function FoamSizePanel({ can }) {
             <div className="setting-card-row"><span>보정계수</span><span>{c.factor}</span></div>
             <div className="setting-card-row"><span>측정일</span><span>{c.measured_at || '-'}</span></div>
             <div className="setting-card-row"><span>메모</span><span>{c.note || '-'}</span></div>
-            {can('settings.foam_size', 'delete') && <div className="mat-card-actions"><button className="btn-danger" onClick={() => removeCorrection(c.id)}>삭제</button></div>}
+            <div className="mat-card-actions"><PermissionButton pageKey="settings.foam_size" action="delete" className="btn-danger" onClick={() => removeCorrection(c.id)}>삭제</PermissionButton></div>
           </div>
         ))}
       </div>
@@ -1187,7 +1188,7 @@ function QualitySpecsPanel({ can }) {
               <tr key={s.id}>
                 <td>{s.product_type}</td><td>{itemLabel(s.item_key)}</td>
                 <td>{s.min_value ?? '-'} ~ {s.max_value ?? '-'}</td>
-                <td>{can('settings.quality_specs', 'delete') && <button className="btn-danger" onClick={() => removeSpec(s.id)}>삭제</button>}</td>
+                <td><PermissionButton pageKey="settings.quality_specs" action="delete" className="btn-danger" onClick={() => removeSpec(s.id)}>삭제</PermissionButton></td>
               </tr>
             ))}
           </tbody>
@@ -1198,7 +1199,7 @@ function QualitySpecsPanel({ can }) {
           <div className="setting-card" key={s.id}>
             <div className="setting-card-title"><span>{s.product_type} · {itemLabel(s.item_key)}</span></div>
             <div className="setting-card-row"><span>승인 규격</span><span>{s.min_value ?? '-'} ~ {s.max_value ?? '-'}</span></div>
-            {can('settings.quality_specs', 'delete') && <div className="mat-card-actions"><button className="btn-danger" onClick={() => removeSpec(s.id)}>삭제</button></div>}
+            <div className="mat-card-actions"><PermissionButton pageKey="settings.quality_specs" action="delete" className="btn-danger" onClick={() => removeSpec(s.id)}>삭제</PermissionButton></div>
           </div>
         ))}
       </div>
@@ -1265,7 +1266,7 @@ function RecipeBoardMappingPanel({ can }) {
             {mappings.map((m) => (
               <tr key={m.id}>
                 <td>{m.recipe_name}</td><td>{m.product_key}</td><td>{m.season}</td>
-                <td>{can('settings.board_mapping', 'delete') && <button className="btn-danger" onClick={() => removeMapping(m.id)}>삭제</button>}</td>
+                <td><PermissionButton pageKey="settings.board_mapping" action="delete" className="btn-danger" onClick={() => removeMapping(m.id)}>삭제</PermissionButton></td>
               </tr>
             ))}
           </tbody>
@@ -1276,7 +1277,7 @@ function RecipeBoardMappingPanel({ can }) {
           <div className="setting-card" key={m.id}>
             <div className="setting-card-title"><span>{m.recipe_name}</span></div>
             <div className="setting-card-row"><span>위치</span><span>{m.product_key} · {m.season}</span></div>
-            {can('settings.board_mapping', 'delete') && <div className="mat-card-actions"><button className="btn-danger" onClick={() => removeMapping(m.id)}>삭제</button></div>}
+            <div className="mat-card-actions"><PermissionButton pageKey="settings.board_mapping" action="delete" className="btn-danger" onClick={() => removeMapping(m.id)}>삭제</PermissionButton></div>
           </div>
         ))}
       </div>
@@ -1406,7 +1407,7 @@ function WeatherLocationPanel({ can }) {
 
       <div style={{ display: 'flex', gap: 8 }}>
         {can('settings.weather_location', 'edit') && <button className="btn-primary" onClick={save} disabled={saving}>{saving ? '저장 중…' : '저장'}</button>}
-        {configured && can('settings.weather_location', 'delete') && <button className="btn-ghost" onClick={unset} disabled={saving}>미설정으로 되돌리기</button>}
+        {configured && <PermissionButton pageKey="settings.weather_location" action="delete" className="btn-ghost" onClick={unset} disabled={saving}>미설정으로 되돌리기</PermissionButton>}
       </div>
     </div>
   );
@@ -1623,7 +1624,7 @@ function UsersPanel() {
                     <button className="btn-ghost" onClick={() => openEdit(u)}>수정</button>
                     <button className="btn-ghost" onClick={() => openPermissions(u)}>권한</button>
                     <button className="btn-ghost" onClick={() => setResetTarget({ id: u.id, username: u.username })}>비밀번호 초기화</button>
-                    {can('users', 'purge') && <button className="btn-danger" onClick={() => setConfirmPurge(u)}>최종 삭제</button>}
+                    <PermissionButton pageKey="users" action="purge" className="btn-danger" onClick={() => setConfirmPurge(u)}>최종 삭제</PermissionButton>
                   </td>
                 </tr>
               ))}
@@ -1643,7 +1644,7 @@ function UsersPanel() {
                 <button className="btn-ghost" onClick={() => openEdit(u)}>수정</button>
                 <button className="btn-ghost" onClick={() => openPermissions(u)}>권한</button>
                 <button className="btn-ghost" onClick={() => setResetTarget({ id: u.id, username: u.username })}>비밀번호 초기화</button>
-                {can('users', 'purge') && <button className="btn-danger" onClick={() => setConfirmPurge(u)}>최종 삭제</button>}
+                <PermissionButton pageKey="users" action="purge" className="btn-danger" onClick={() => setConfirmPurge(u)}>최종 삭제</PermissionButton>
               </div>
             </div>
           ))}
