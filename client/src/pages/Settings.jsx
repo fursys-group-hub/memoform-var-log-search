@@ -3,14 +3,14 @@ import { useNavigate } from 'react-router-dom';
 import { api } from '../api/client.js';
 import ConfirmDialog from '../components/ConfirmDialog.jsx';
 import { validateField, validateNumber } from '../../../shared/validation.js';
-import { PAGE_KEYS } from '../../../shared/permissions.js';
+import { PAGE_KEYS, ACTIONS } from '../../../shared/permissions.js';
 import { ROLE_SUGGESTIONS } from '../lib/foam.js';
 import { fixedWeightUnit, isNonMassUnit, WEIGHT_STEP } from '../lib/units.js';
 import { BOARD_PRODUCTS, BOARD_SEASONS } from '../lib/blendBoard.js';
 import { useAuth } from '../lib/authContext.jsx';
 import { PermissionButton } from '../components/PermissionGate.jsx';
 import { formatKg } from '../lib/units.js';
-import { formatKstDisplay } from '../lib/kstDate.js';
+import { formatKstDisplay, kstLocalToUtcIso, formatRemaining } from '../lib/kstDate.js';
 
 // 원료 수정 시 '사용 중인 기록' 목록(변경을 보류하고 보여줄 때)을 설정 탭 전환·페이지 이동 후
 // 돌아와도 유지하기 위한 모듈 스코프 캐시(새로고침하면 비워짐 - 그 정도는 요구되지 않았다).
@@ -42,7 +42,7 @@ function validatePositive(value, label) {
 }
 
 export default function Settings() {
-  const { can } = useAuth();
+  const { can, tempPermissions } = useAuth();
   const visibleTabs = TABS.filter((t) => !t.perm || can(t.perm, 'view'));
   const [tab, setTab] = useState(() => visibleTabs[0]?.key || 'password');
 
@@ -60,6 +60,19 @@ export default function Settings() {
       <p className="hint-text" style={{ background: '#fdeee3', padding: '8px 12px', borderRadius: 8 }}>
         관리자용 설정 화면입니다. 여기서 바꾼 값은 저장 즉시 모든 기록·검색 화면에 반영됩니다 — 현장 기록 작업과는 별도로 관리하세요.
       </p>
+      {tempPermissions.length > 0 && (
+        <div className="card">
+          <div className="section-title" style={{ marginTop: 0 }}>내 임시 권한</div>
+          <p className="hint-text" style={{ marginTop: -4 }}>기한이 지나면 자동으로 해당 권한이 사라집니다.</p>
+          <ul style={{ margin: 0, paddingLeft: 18, fontSize: 13 }}>
+            {tempPermissions.map((t) => (
+              <li key={`${t.page_key}.${t.action}`}>
+                {pageLabel(t.page_key)} · {ACTION_LABELS[t.action] || t.action} - {formatKstDisplay(t.expires_at)}까지 ({formatRemaining(t.expires_at)})
+              </li>
+            ))}
+          </ul>
+        </div>
+      )}
       <div className="toolbar">
         {visibleTabs.map((t) => (
           <button key={t.key} className={tab === t.key ? 'btn-primary' : 'btn-ghost'} onClick={() => setTab(t.key)}>{t.label}</button>
@@ -1418,20 +1431,108 @@ function pageLabel(pageKey) {
   return PAGE_KEYS.find((p) => p.key === pageKey)?.label || pageKey;
 }
 
+const DEFAULT_DURATION = { mode: 'permanent', durationType: 'hours', hours: '24', days: '1', customDate: '', customTime: '' };
+
+// 임시 권한 입력값(위 DEFAULT_DURATION 모양)에서 실제 만료 시각(UTC ISO)을 계산한다. mode가 'permanent'면
+// expiresAt은 null(= 상시). 과거 시각·0 이하 기간은 여기서 막는다(서버도 같은 검증을 다시 한다).
+function computeExpiresAt(v) {
+  if (v.mode !== 'temporary') return { expiresAt: null, error: null };
+  if (v.durationType === 'hours') {
+    const n = Number(v.hours);
+    if (!Number.isFinite(n) || n <= 0) return { expiresAt: null, error: '시간은 0보다 큰 값을 입력하세요.' };
+    return { expiresAt: new Date(Date.now() + n * 3600000).toISOString(), error: null };
+  }
+  if (v.durationType === 'days') {
+    const n = Number(v.days);
+    if (!Number.isFinite(n) || n <= 0) return { expiresAt: null, error: '일수는 0보다 큰 값을 입력하세요.' };
+    return { expiresAt: new Date(Date.now() + n * 86400000).toISOString(), error: null };
+  }
+  if (!v.customDate || !v.customTime) return { expiresAt: null, error: '종료 날짜와 시각을 입력하세요.' };
+  const iso = kstLocalToUtcIso(v.customDate, v.customTime);
+  if (iso <= new Date().toISOString()) return { expiresAt: null, error: '종료 시각은 현재보다 이후여야 합니다.' };
+  return { expiresAt: iso, error: null };
+}
+
+// 상시/임시 선택 + 임시일 때 기한 입력(N시간/N일/종료 날짜·시각 직접 지정, 한국시간 기준) - 권한 신청
+// 수락·임시 권한 부여 양쪽에서 재사용한다. showModeToggle=false면 상시 선택지를 숨기고 임시로 고정한다
+// (이미 '임시 권한' 전용 입구로 들어온 경우).
+function DurationPicker({ value: v, onChange, showModeToggle = true }) {
+  function set(patch) { onChange({ ...v, ...patch }); }
+  return (
+    <div className="field">
+      {showModeToggle && (
+        <div style={{ display: 'flex', gap: 16, marginBottom: 8 }}>
+          <label style={{ display: 'flex', alignItems: 'center', gap: 4 }}>
+            <input type="radio" name="grant-mode" checked={v.mode === 'permanent'} onChange={() => set({ mode: 'permanent' })} /> 상시
+          </label>
+          <label style={{ display: 'flex', alignItems: 'center', gap: 4 }}>
+            <input type="radio" name="grant-mode" checked={v.mode === 'temporary'} onChange={() => set({ mode: 'temporary' })} /> 임시
+          </label>
+        </div>
+      )}
+      {v.mode === 'temporary' && (
+        <div>
+          <div style={{ display: 'flex', gap: 16, marginBottom: 8, flexWrap: 'wrap' }}>
+            <label style={{ display: 'flex', alignItems: 'center', gap: 4 }}>
+              <input type="radio" name="duration-type" checked={v.durationType === 'hours'} onChange={() => set({ durationType: 'hours' })} /> N시간
+            </label>
+            <label style={{ display: 'flex', alignItems: 'center', gap: 4 }}>
+              <input type="radio" name="duration-type" checked={v.durationType === 'days'} onChange={() => set({ durationType: 'days' })} /> N일
+            </label>
+            <label style={{ display: 'flex', alignItems: 'center', gap: 4 }}>
+              <input type="radio" name="duration-type" checked={v.durationType === 'custom'} onChange={() => set({ durationType: 'custom' })} /> 종료 시각 직접 지정
+            </label>
+          </div>
+          {v.durationType === 'hours' && (
+            <div className="field"><label>시간</label><input type="number" min="1" value={v.hours} onChange={(e) => set({ hours: e.target.value })} /></div>
+          )}
+          {v.durationType === 'days' && (
+            <div className="field"><label>일</label><input type="number" min="1" value={v.days} onChange={(e) => set({ days: e.target.value })} /></div>
+          )}
+          {v.durationType === 'custom' && (
+            <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
+              <div className="field"><label>종료 날짜(한국시간)</label><input type="date" value={v.customDate} onChange={(e) => set({ customDate: e.target.value })} /></div>
+              <div className="field"><label>종료 시각(한국시간)</label><input type="time" value={v.customTime} onChange={(e) => set({ customTime: e.target.value })} /></div>
+            </div>
+          )}
+        </div>
+      )}
+    </div>
+  );
+}
+
 // 최종관리자만 보이는 탭 - 다른 화면에서 '권한 신청하기'로 보낸 대기 요청을 수락/거절한다.
 // 수락하면 그 자리에서 user_permissions에 반영되고 감사 로그에도 남는다(서버가 원자적으로 처리).
 function PermissionRequestsPanel() {
   const [rows, setRows] = useState([]);
   const [error, setError] = useState('');
-  const [confirmApprove, setConfirmApprove] = useState(null);
+  const [approveTarget, setApproveTarget] = useState(null);
+  const [duration, setDuration] = useState(DEFAULT_DURATION);
+  const [approveError, setApproveError] = useState('');
+  const [approving, setApproving] = useState(false);
 
   function load() { api.get('/permission-requests/pending').then(setRows).catch((e) => setError(e.message)); }
   useEffect(load, []);
 
+  function openApprove(row) {
+    setApproveError('');
+    setDuration(DEFAULT_DURATION);
+    setApproveTarget(row);
+  }
+
   async function approve() {
-    const row = confirmApprove;
-    setConfirmApprove(null);
-    try { await api.put(`/permission-requests/${row.id}/approve`); load(); } catch (e) { setError(e.message); }
+    const { expiresAt, error: durErr } = computeExpiresAt(duration);
+    if (duration.mode === 'temporary' && durErr) { setApproveError(durErr); return; }
+    setApproving(true);
+    setApproveError('');
+    try {
+      await api.put(
+        `/permission-requests/${approveTarget.id}/approve`,
+        duration.mode === 'temporary' ? { grant_type: 'temporary', expires_at: expiresAt } : { grant_type: 'permanent' }
+      );
+      setApproveTarget(null);
+      load();
+    } catch (e) { setApproveError(e.message); } finally { setApproving(false); }
   }
 
   async function reject(row) {
@@ -1458,7 +1559,7 @@ function PermissionRequestsPanel() {
                     <td>{r.note || '-'}</td>
                     <td>
                       <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
-                        <button className="btn-primary" onClick={() => setConfirmApprove(r)}>수락</button>
+                        <button className="btn-primary" onClick={() => openApprove(r)}>수락</button>
                         <button className="btn-ghost" onClick={() => reject(r)}>거절</button>
                       </div>
                     </td>
@@ -1474,7 +1575,7 @@ function PermissionRequestsPanel() {
                 <div className="setting-card-row"><span>신청일시</span><span>{formatKstDisplay(r.requested_at)}</span></div>
                 <div className="setting-card-row"><span>사유</span><span>{r.note || '-'}</span></div>
                 <div className="mat-card-actions">
-                  <button className="btn-primary" onClick={() => setConfirmApprove(r)}>수락</button>
+                  <button className="btn-primary" onClick={() => openApprove(r)}>수락</button>
                   <button className="btn-ghost" onClick={() => reject(r)}>거절</button>
                 </div>
               </div>
@@ -1483,14 +1584,22 @@ function PermissionRequestsPanel() {
         </>
       )}
 
-      <ConfirmDialog
-        open={!!confirmApprove}
-        title="권한 수락"
-        message={confirmApprove ? `${confirmApprove.name || confirmApprove.username}님에게 '${pageLabel(confirmApprove.page_key)}' 페이지의 '${ACTION_LABELS[confirmApprove.action] || confirmApprove.action}' 권한을 부여합니다. 계속할까요?` : ''}
-        continueLabel="취소" discardLabel="수락"
-        onContinue={() => setConfirmApprove(null)}
-        onDiscard={approve}
-      />
+      {approveTarget && (
+        <div className="modal-backdrop" onClick={() => setApproveTarget(null)}>
+          <div className="modal" onClick={(e) => e.stopPropagation()} style={{ maxWidth: 440 }}>
+            <h2>권한 수락</h2>
+            <p style={{ fontSize: 14 }}>
+              {approveTarget.name || approveTarget.username}님에게 '{pageLabel(approveTarget.page_key)}' 페이지의 '{ACTION_LABELS[approveTarget.action] || approveTarget.action}' 권한을 부여합니다.
+            </p>
+            {approveError && <div className="error-text">{approveError}</div>}
+            <DurationPicker value={duration} onChange={setDuration} />
+            <div className="modal-actions">
+              <button className="btn-ghost" onClick={() => setApproveTarget(null)} disabled={approving}>취소</button>
+              <button className="btn-primary" onClick={approve} disabled={approving}>{approving ? '처리 중…' : '수락'}</button>
+            </div>
+          </div>
+        </div>
+      )}
     </div>
   );
 }
@@ -1513,6 +1622,11 @@ function UsersPanel() {
   const [permError, setPermError] = useState('');
   const [permSaving, setPermSaving] = useState(false);
   const [confirmPurge, setConfirmPurge] = useState(null);
+  const [tempUser, setTempUser] = useState(null); // 임시 권한 관리 중인 사용자
+  const [tempRows, setTempRows] = useState([]);
+  const [tempForm, setTempForm] = useState({ page_key: PAGE_KEYS[0].key, action: 'view', ...DEFAULT_DURATION, mode: 'temporary' });
+  const [tempError, setTempError] = useState('');
+  const [tempSaving, setTempSaving] = useState(false);
 
   function load() { api.get('/users').then(setList).catch((e) => setError(e.message)); }
   useEffect(load, []);
@@ -1589,6 +1703,37 @@ function UsersPanel() {
     try { await api.del(`/users/${u.id}`); load(); } catch (e) { setError(e.message); }
   }
 
+  function loadTemp(userId) { api.get(`/users/${userId}/temp-permissions`).then(setTempRows).catch((e) => setTempError(e.message)); }
+
+  function openTemp(u) {
+    setTempError('');
+    setTempForm({ page_key: PAGE_KEYS[0].key, action: 'view', ...DEFAULT_DURATION, mode: 'temporary' });
+    setTempUser(u);
+    loadTemp(u.id);
+  }
+
+  async function grantTemp() {
+    const { expiresAt, error: durErr } = computeExpiresAt(tempForm);
+    if (durErr) { setTempError(durErr); return; }
+    setTempSaving(true);
+    setTempError('');
+    try {
+      await api.put(`/users/${tempUser.id}/temp-permissions`, { page_key: tempForm.page_key, action: tempForm.action, expires_at: expiresAt });
+      loadTemp(tempUser.id);
+    } catch (e) { setTempError(e.message); } finally { setTempSaving(false); }
+  }
+
+  async function revokeTemp(row) {
+    try {
+      await api.put(`/users/${tempUser.id}/temp-permissions/revoke`, { page_key: row.page_key, action: row.action });
+      loadTemp(tempUser.id);
+    } catch (e) { setTempError(e.message); }
+  }
+
+  const tempFormPage = PAGE_KEYS.find((p) => p.key === tempForm.page_key);
+  const tempActionOptions = ACTIONS.filter((a) => a !== 'purge' || tempFormPage?.hasPurge);
+  const STATUS_LABELS = { active: '활성', expired: '만료됨', revoked: '회수됨' };
+
   return (
     <div>
       {user?.is_super_admin && <PermissionRequestsPanel />}
@@ -1623,6 +1768,7 @@ function UsersPanel() {
                   <td style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
                     <button className="btn-ghost" onClick={() => openEdit(u)}>수정</button>
                     <button className="btn-ghost" onClick={() => openPermissions(u)}>권한</button>
+                    <button className="btn-ghost" onClick={() => openTemp(u)}>임시 권한</button>
                     <button className="btn-ghost" onClick={() => setResetTarget({ id: u.id, username: u.username })}>비밀번호 초기화</button>
                     <PermissionButton pageKey="users" action="purge" className="btn-danger" onClick={() => setConfirmPurge(u)}>최종 삭제</PermissionButton>
                   </td>
@@ -1643,6 +1789,7 @@ function UsersPanel() {
               <div className="mat-card-actions">
                 <button className="btn-ghost" onClick={() => openEdit(u)}>수정</button>
                 <button className="btn-ghost" onClick={() => openPermissions(u)}>권한</button>
+                <button className="btn-ghost" onClick={() => openTemp(u)}>임시 권한</button>
                 <button className="btn-ghost" onClick={() => setResetTarget({ id: u.id, username: u.username })}>비밀번호 초기화</button>
                 <PermissionButton pageKey="users" action="purge" className="btn-danger" onClick={() => setConfirmPurge(u)}>최종 삭제</PermissionButton>
               </div>
@@ -1726,6 +1873,63 @@ function UsersPanel() {
         onContinue={() => setConfirmPurge(null)}
         onDiscard={purgeUser}
       />
+
+      {tempUser && (
+        <div className="modal-backdrop" onClick={() => setTempUser(null)}>
+          <div className="modal" onClick={(e) => e.stopPropagation()} style={{ maxWidth: 560 }}>
+            <h2>'{tempUser.username}' 임시 권한</h2>
+            {tempError && <div className="error-text">{tempError}</div>}
+            <div className="grid grid-2">
+              <div className="field">
+                <label>페이지</label>
+                <select value={tempForm.page_key} onChange={(e) => setTempForm((f) => ({ ...f, page_key: e.target.value, action: 'view' }))}>
+                  {PAGE_KEYS.map((p) => <option key={p.key} value={p.key}>{p.label}</option>)}
+                </select>
+              </div>
+              <div className="field">
+                <label>권한</label>
+                <select value={tempForm.action} onChange={(e) => setTempForm((f) => ({ ...f, action: e.target.value }))}>
+                  {tempActionOptions.map((a) => <option key={a} value={a}>{ACTION_LABELS[a]}</option>)}
+                </select>
+              </div>
+            </div>
+            <DurationPicker value={tempForm} onChange={setTempForm} showModeToggle={false} />
+            <p className="hint-text" style={{ marginTop: -4 }}>기록·수정·삭제·최종 삭제 권한을 부여하는데 열람 권한이 없으면, 같은 기한으로 열람 권한도 함께 임시로 부여됩니다.</p>
+            <button className="btn-primary" onClick={grantTemp} disabled={tempSaving}>{tempSaving ? '처리 중…' : '부여 / 연장'}</button>
+
+            <div className="section-title">현재 임시 권한</div>
+            {tempRows.length === 0 ? <p className="empty">임시 권한 기록이 없습니다.</p> : (
+              <div style={{ overflowX: 'auto' }}>
+                <table>
+                  <thead><tr><th>페이지</th><th>권한</th><th>만료 시각(KST)</th><th>상태</th><th></th></tr></thead>
+                  <tbody>
+                    {tempRows.map((r) => (
+                      <tr key={r.id}>
+                        <td>{pageLabel(r.page_key)}</td>
+                        <td>{ACTION_LABELS[r.action] || r.action}</td>
+                        <td style={{ whiteSpace: 'nowrap' }}>{formatKstDisplay(r.expires_at)}{r.status === 'active' ? ` (${formatRemaining(r.expires_at)})` : ''}</td>
+                        <td><span className={`badge ${r.status === 'active' ? 'badge-ok' : ''}`}>{STATUS_LABELS[r.status] || r.status}</span></td>
+                        <td style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
+                          {r.status === 'active' && (
+                            <>
+                              <button className="btn-ghost" onClick={() => setTempForm((f) => ({ ...f, page_key: r.page_key, action: r.action }))}>연장</button>
+                              <button className="btn-danger" onClick={() => revokeTemp(r)}>즉시 회수</button>
+                            </>
+                          )}
+                        </td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            )}
+
+            <div className="modal-actions">
+              <button className="btn-ghost" onClick={() => setTempUser(null)}>닫기</button>
+            </div>
+          </div>
+        </div>
+      )}
     </div>
   );
 }

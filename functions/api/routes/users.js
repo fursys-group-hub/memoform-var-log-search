@@ -1,6 +1,6 @@
 import { Hono } from 'hono';
-import { hashPassword, requirePermission, requireAuth, logAudit, isValidPageKey } from '../../lib/auth.js';
-import { PAGE_KEYS } from '../../../shared/permissions.js';
+import { hashPassword, requirePermission, requireAuth, logAudit, isValidPageKey, buildTempGrantWrites, validateExpiresAt } from '../../lib/auth.js';
+import { PAGE_KEYS, PAGE_KEY_SET, ACTIONS, pageHasPurge } from '../../../shared/permissions.js';
 
 const app = new Hono();
 app.use('*', requireAuth());
@@ -123,6 +123,66 @@ app.put('/:id/permissions', requirePermission('users', 'edit'), async (c) => {
   }
   writes.push(logAudit(db, { user: actor, targetType: 'user', targetId: id, actionType: 'permission_change', before, after: permissions }));
   await db.batch(writes);
+  return c.json({ ok: true });
+});
+
+// 특정 계정의 임시 권한 전체(활성·만료·회수 모두) - 상태를 계산해서 같이 내려준다. 이 표는 조합당
+// 최신 한 행만 들고 있고(재부여·연장은 그 행을 갱신), 지난 변경 이력은 변경 기록(audit_log)에서 본다.
+app.get('/:id/temp-permissions', requirePermission('users', 'view'), async (c) => {
+  const id = c.req.param('id');
+  const { results } = await c.env.DB
+    .prepare('SELECT * FROM temp_permissions WHERE user_id = ? ORDER BY expires_at DESC')
+    .bind(id)
+    .all();
+  const now = new Date().toISOString();
+  return c.json(
+    results.map((r) => ({
+      id: r.id, page_key: r.page_key, action: r.action, granted_at: r.granted_at, expires_at: r.expires_at,
+      status: r.revoked_at ? 'revoked' : r.expires_at > now ? 'active' : 'expired',
+    }))
+  );
+});
+
+// 임시 권한 부여/연장 - 같은 사용자+페이지+작업이 이미 있으면 만료 시각만 갱신한다(연장과 같은 동작).
+app.put('/:id/temp-permissions', requirePermission('users', 'edit'), async (c) => {
+  const db = c.env.DB;
+  const actor = c.get('user');
+  const id = c.req.param('id');
+  const target = await db.prepare('SELECT id FROM users WHERE id = ?').bind(id).first();
+  if (!target) return c.json({ error: 'not_found' }, 404);
+  const { page_key, action, expires_at } = await c.req.json().catch(() => ({}));
+  if (!PAGE_KEY_SET.has(page_key)) return c.json({ error: '알 수 없는 페이지입니다.' }, 400);
+  if (!ACTIONS.includes(action)) return c.json({ error: '알 수 없는 권한 종류입니다.' }, 400);
+  if (action === 'purge' && !pageHasPurge(page_key)) return c.json({ error: '이 페이지에는 최종 삭제 권한이 없습니다.' }, 400);
+  const expiresError = validateExpiresAt(expires_at);
+  if (expiresError) return c.json({ error: expiresError }, 400);
+  const writes = await buildTempGrantWrites(db, { actor, userId: Number(id), pageKey: page_key, action, expiresAt: expires_at });
+  await db.batch(writes);
+  return c.json({ ok: true });
+});
+
+// 즉시 회수 - 행을 지우지 않고 revoked_at만 남겨 이력을 보존한다.
+app.put('/:id/temp-permissions/revoke', requirePermission('users', 'edit'), async (c) => {
+  const db = c.env.DB;
+  const actor = c.get('user');
+  const id = c.req.param('id');
+  const { page_key, action } = await c.req.json().catch(() => ({}));
+  const before = await db
+    .prepare('SELECT expires_at, revoked_at FROM temp_permissions WHERE user_id = ? AND page_key = ? AND action = ?')
+    .bind(id, page_key, action)
+    .first();
+  if (!before) return c.json({ error: 'not_found' }, 404);
+  if (before.revoked_at) return c.json({ ok: true }); // 이미 회수됨 - 중복 처리라도 성공으로 둔다
+  await db.batch([
+    db
+      .prepare("UPDATE temp_permissions SET revoked_at = strftime('%Y-%m-%dT%H:%M:%fZ','now'), revoked_by = ? WHERE user_id = ? AND page_key = ? AND action = ?")
+      .bind(actor.id, id, page_key, action),
+    logAudit(db, {
+      user: actor, targetType: 'user', targetId: id, actionType: 'temp_permission_revoke',
+      before: { page_key, action, expires_at: before.expires_at },
+      after: { page_key, action, revoked: true },
+    }),
+  ]);
   return c.json({ ok: true });
 });
 

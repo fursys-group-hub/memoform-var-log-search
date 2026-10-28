@@ -1,4 +1,4 @@
-import { createContext, useCallback, useContext, useEffect, useState } from 'react';
+import { createContext, useCallback, useContext, useEffect, useRef, useState } from 'react';
 import { api, setForbiddenHandler } from '../api/client.js';
 
 const KEY = 'foamnote:session:token';
@@ -21,6 +21,8 @@ export function AuthProvider({ children }) {
   const [permissions, setPermissions] = useState({});
   const [loading, setLoading] = useState(true);
   const [myRequests, setMyRequests] = useState([]); // 대기 중인 내 권한 신청 - 버튼을 '신청됨'으로 표시하는 데 쓴다
+  const [tempPermissions, setTempPermissions] = useState([]); // 내 활성 임시 권한(만료 시각 포함) - '내 임시 권한' 표시용
+  const expiryTimerRef = useRef(null);
 
   const refreshRequests = useCallback(async () => {
     try { setMyRequests(await api.get('/permission-requests/mine')); } catch { /* 로그인 전이거나 실패하면 빈 목록 유지 */ }
@@ -28,17 +30,19 @@ export function AuthProvider({ children }) {
 
   const refresh = useCallback(async () => {
     const token = getSessionToken();
-    if (!token) { setUser(null); setPermissions({}); setMyRequests([]); setLoading(false); return; }
+    if (!token) { setUser(null); setPermissions({}); setMyRequests([]); setTempPermissions([]); setLoading(false); return; }
     try {
       const res = await api.get('/auth/me');
       setUser(res.user);
       setPermissions(res.permissions || {});
+      setTempPermissions(res.temp_permissions || []);
       refreshRequests();
     } catch {
       clearSessionToken();
       setUser(null);
       setPermissions({});
       setMyRequests([]);
+      setTempPermissions([]);
     } finally {
       setLoading(false);
     }
@@ -48,12 +52,24 @@ export function AuthProvider({ children }) {
   // 어딘가에서 403을 받으면(다른 곳에서 방금 권한이 회수됐을 수 있음) 권한을 다시 불러온다 -
   // 화면들은 이미 can()을 그때그때 다시 읽으므로, 이 refresh만으로 저장 버튼 등이 저절로 사라진다.
   useEffect(() => { setForbiddenHandler(refresh); return () => setForbiddenHandler(null); }, [refresh]);
+  // 임시 권한은 아무 요청도 없이 시간만 지나도 만료될 수 있다(403을 받을 계기가 없음) - 가장 빨리
+  // 만료되는 항목 시각에 맞춰 능동적으로 다시 조회한다. 실제 차단은 항상 서버가 요청마다 하므로, 이
+  // 타이머는 화면 표시(열람 중단·저장 버튼 숨김)를 늦지 않게 갱신하기 위한 보조 수단일 뿐이다.
+  useEffect(() => {
+    if (expiryTimerRef.current) { clearTimeout(expiryTimerRef.current); expiryTimerRef.current = null; }
+    if (!tempPermissions.length) return undefined;
+    const nextExpiryMs = Math.min(...tempPermissions.map((t) => new Date(t.expires_at).getTime()));
+    const delay = Math.min(Math.max(1000, nextExpiryMs - Date.now() + 500), 24 * 60 * 60 * 1000); // 최대 1일 단위로 재확인
+    expiryTimerRef.current = setTimeout(refresh, delay);
+    return () => { if (expiryTimerRef.current) clearTimeout(expiryTimerRef.current); };
+  }, [tempPermissions, refresh]);
 
   async function login(username, password) {
     const res = await api.post('/auth/login', { username, password });
     setSessionToken(res.token);
     setUser(res.user);
     setPermissions(res.permissions || {});
+    setTempPermissions(res.temp_permissions || []);
     refreshRequests();
     return res.user;
   }
@@ -64,6 +80,7 @@ export function AuthProvider({ children }) {
     setUser(null);
     setPermissions({});
     setMyRequests([]);
+    setTempPermissions([]);
   }
 
   function can(pageKey, action) {
@@ -82,7 +99,7 @@ export function AuthProvider({ children }) {
   }
 
   return (
-    <AuthContext.Provider value={{ user, permissions, loading, login, logout, can, refresh, myRequests, hasPendingRequest, requestPermission }}>
+    <AuthContext.Provider value={{ user, permissions, loading, login, logout, can, refresh, myRequests, hasPendingRequest, requestPermission, tempPermissions }}>
       {children}
     </AuthContext.Provider>
   );

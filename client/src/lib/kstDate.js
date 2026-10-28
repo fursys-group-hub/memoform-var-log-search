@@ -38,3 +38,25 @@ export function kstDaysAgoDateString(n, from = new Date()) {
   kst.setDate(kst.getDate() - n);
   return `${kst.getFullYear()}-${pad(kst.getMonth() + 1)}-${pad(kst.getDate())}`;
 }
+
+// 임시 권한 만료 시각 직접 지정 입력용 - 사람이 입력한 한국시간 벽시계 값('YYYY-MM-DD', 'HH:MM')을
+// 브라우저/OS 시간대와 무관하게 UTC ISO 문자열로 바꾼다(KST = UTC+9, 날짜·시각 입력은 늘 한국시간 기준).
+export function kstLocalToUtcIso(dateStr, timeStr) {
+  const [y, m, d] = dateStr.split('-').map(Number);
+  const [hh, mm] = (timeStr || '00:00').split(':').map(Number);
+  const utcMs = Date.UTC(y, m - 1, d, hh, mm) - 9 * 3600000;
+  return new Date(utcMs).toISOString();
+}
+
+// 만료까지 남은 시간을 'N일 N시간 남음' 등으로 - 임시 권한 목록·내 권한 표시용.
+export function formatRemaining(expiresAtIso, now = new Date()) {
+  const diffMs = new Date(expiresAtIso).getTime() - now.getTime();
+  if (diffMs <= 0) return '만료됨';
+  const totalMin = Math.floor(diffMs / 60000);
+  const days = Math.floor(totalMin / 1440);
+  const hours = Math.floor((totalMin % 1440) / 60);
+  const mins = totalMin % 60;
+  if (days > 0) return `${days}일 ${hours}시간 남음`;
+  if (hours > 0) return `${hours}시간 ${mins}분 남음`;
+  return `${mins}분 남음`;
+}

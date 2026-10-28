@@ -93,12 +93,83 @@ export function requireAuth() {
 // pageKey+action 권한이 있는지 true/false로 돌려준다 - 미들웨어가 아니라 핸들러 중간에서 한 번 더
 // 확인해야 하는 경우(예: 품질검사의 '결과 전체 삭제'는 저장과 같은 PUT 엔드포인트를 쓰지만 삭제 권한을
 // 따로 요구해야 함)에 쓴다. 최종 관리자는 항상 true.
+// 상시 권한(user_permissions)과 활성 임시 권한(temp_permissions, 만료·회수되지 않은 것)을 둘 다 확인한다 -
+// 매 요청마다 여기서 만료 시각을 실시간으로 비교하므로, 별도의 만료 처리 배치 작업이 필요 없다.
 export async function hasPermission(db, user, pageKey, action) {
   if (!user) return false;
   if (user.is_super_admin) return true;
   const row = await db.prepare('SELECT can_view, can_create, can_edit, can_delete, can_purge FROM user_permissions WHERE user_id = ? AND page_key = ?').bind(user.id, pageKey).first();
-  const hasView = !!row?.can_view;
-  return action === 'view' ? hasView : hasView && !!row?.[`can_${action}`];
+  const { results: temps } = await db
+    .prepare('SELECT action FROM temp_permissions WHERE user_id = ? AND page_key = ? AND revoked_at IS NULL AND expires_at > ?')
+    .bind(user.id, pageKey, new Date().toISOString())
+    .all();
+  const tempActions = new Set(temps.map((t) => t.action));
+  const hasView = !!row?.can_view || tempActions.has('view');
+  return action === 'view' ? hasView : hasView && (!!row?.[`can_${action}`] || tempActions.has(action));
+}
+
+// 로그인한 사용자의 현재 활성 임시 권한 목록(만료·회수되지 않은 것) - /auth/me 응답과 '내 임시 권한'
+// 화면 표시용. 만료 시각순으로 정렬한다(얼마 안 남은 것이 먼저 보이도록).
+export async function getActiveTempPermissions(db, userId) {
+  const { results } = await db
+    .prepare('SELECT page_key, action, expires_at FROM temp_permissions WHERE user_id = ? AND revoked_at IS NULL AND expires_at > ? ORDER BY expires_at ASC')
+    .bind(userId, new Date().toISOString())
+    .all();
+  return results;
+}
+
+// 만료 시각 문자열 검증 - ISO 형식이면서 현재보다 이후여야 한다(과거 시각·형식 오류는 둘 다 차단).
+export function validateExpiresAt(iso) {
+  if (typeof iso !== 'string' || !/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(\.\d{1,3})?Z$/.test(iso)) return '만료 시각 형식이 올바르지 않습니다.';
+  if (iso <= new Date().toISOString()) return '만료 시각은 현재보다 이후여야 합니다.';
+  return null;
+}
+
+// 특정 사용자가 특정 페이지에 대해 지금 열람 권한이 있는지(상시 또는 활성 임시 중 하나라도) 확인한다.
+// 임시 권한 부여 시 '기록/수정 등에는 열람도 필요' 규칙을 자동으로 같이 채워주기 위해 쓴다.
+async function effectiveHasView(db, userId, pageKey) {
+  const perm = await db.prepare('SELECT can_view FROM user_permissions WHERE user_id = ? AND page_key = ?').bind(userId, pageKey).first();
+  if (perm?.can_view) return true;
+  const temp = await db
+    .prepare("SELECT 1 FROM temp_permissions WHERE user_id = ? AND page_key = ? AND action = 'view' AND revoked_at IS NULL AND expires_at > ? LIMIT 1")
+    .bind(userId, pageKey, new Date().toISOString())
+    .first();
+  return !!temp;
+}
+
+// 임시 권한 부여/연장(재부여 포함) - db.batch([...])에 그대로 넣을 수 있는 prepared statement 배열을
+// 돌려준다. action이 view가 아니고 현재 열람 권한(상시·임시 모두)이 없으면, 같은 만료 기한으로 열람
+// 권한도 함께 임시로 부여한다(요청사항: "자동으로 함께 부여할 경우 같은 만료 기한을 적용").
+export async function buildTempGrantWrites(db, { actor, userId, pageKey, action, expiresAt }) {
+  const actionsToGrant = [action];
+  if (action !== 'view' && !(await effectiveHasView(db, userId, pageKey))) actionsToGrant.push('view');
+  const writes = [];
+  for (const a of actionsToGrant) {
+    const before = await db
+      .prepare('SELECT expires_at, revoked_at FROM temp_permissions WHERE user_id = ? AND page_key = ? AND action = ?')
+      .bind(userId, pageKey, a)
+      .first();
+    writes.push(
+      db
+        .prepare(
+          `INSERT INTO temp_permissions (user_id, page_key, action, granted_by, expires_at)
+           VALUES (?, ?, ?, ?, ?)
+           ON CONFLICT(user_id, page_key, action) DO UPDATE SET
+             granted_by = excluded.granted_by, granted_at = strftime('%Y-%m-%dT%H:%M:%fZ','now'),
+             expires_at = excluded.expires_at, revoked_at = NULL, revoked_by = NULL`
+        )
+        .bind(userId, pageKey, a, actor.id, expiresAt)
+    );
+    writes.push(
+      logAudit(db, {
+        user: actor, targetType: 'user', targetId: userId, actionType: 'temp_permission_grant',
+        before: before ? { page_key: pageKey, action: a, expires_at: before.expires_at, revoked_at: before.revoked_at } : { page_key: pageKey, action: a, expires_at: null },
+        after: { page_key: pageKey, action: a, expires_at: expiresAt },
+        detail: a === action ? null : `${pageKey}.${action} 부여에 필요한 열람 권한이 없어 같은 기한으로 함께 임시 부여함`,
+      })
+    );
+  }
+  return writes;
 }
 
 // pageKey+action 권한 검사 - requireAuth()가 먼저 실행되어 c.set('user', ...)가 돼 있어야 한다.

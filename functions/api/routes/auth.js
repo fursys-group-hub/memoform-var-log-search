@@ -1,5 +1,5 @@
 import { Hono } from 'hono';
-import { hashPassword, verifyPassword, createSession, revokeSession, requireAuth, logAudit, MAX_FAILED_ATTEMPTS, LOCKOUT_MS } from '../../lib/auth.js';
+import { hashPassword, verifyPassword, createSession, revokeSession, requireAuth, logAudit, getActiveTempPermissions, MAX_FAILED_ATTEMPTS, LOCKOUT_MS } from '../../lib/auth.js';
 import { PAGE_KEYS } from '../../../shared/permissions.js';
 
 const app = new Hono();
@@ -14,6 +14,11 @@ async function permissionMap(db, user) {
   }
   const { results } = await db.prepare('SELECT * FROM user_permissions WHERE user_id = ?').bind(user.id).all();
   const byKey = Object.fromEntries(results.map((r) => [r.page_key, { view: !!r.can_view, create: !!r.can_create, edit: !!r.can_edit, delete: !!r.can_delete, purge: !!r.can_purge }]));
+  // 활성 임시 권한을 상시 권한 위에 얹는다(만료되면 다음 /auth/me 조회부터 자동으로 빠진다).
+  for (const t of await getActiveTempPermissions(db, user.id)) {
+    if (!byKey[t.page_key]) byKey[t.page_key] = { view: false, create: false, edit: false, delete: false, purge: false };
+    byKey[t.page_key][t.action] = true;
+  }
   return Object.fromEntries(PAGE_KEYS.map((p) => [p.key, byKey[p.key] || { view: false, create: false, edit: false, delete: false, purge: false }]));
 }
 
@@ -38,7 +43,7 @@ app.post('/login', async (c) => {
       .run();
     const user = { id: result.meta.last_row_id, username: 'iloom', name: '', department: '', is_active: 1, is_super_admin: 1, must_change_password: 1 };
     const token = await createSession(db, user.id);
-    return c.json({ token, user: publicUser(user), permissions: await permissionMap(db, user) });
+    return c.json({ token, user: publicUser(user), permissions: await permissionMap(db, user), temp_permissions: [] });
   }
 
   const row = await db.prepare('SELECT * FROM users WHERE username = ?').bind(username).first();
@@ -55,7 +60,8 @@ app.post('/login', async (c) => {
   }
   await db.prepare('UPDATE users SET failed_attempts = 0, locked_until = NULL WHERE id = ?').bind(row.id).run();
   const token = await createSession(db, row.id);
-  return c.json({ token, user: publicUser(row), permissions: await permissionMap(db, row) });
+  const tempPermissions = row.is_super_admin ? [] : await getActiveTempPermissions(db, row.id);
+  return c.json({ token, user: publicUser(row), permissions: await permissionMap(db, row), temp_permissions: tempPermissions });
 });
 
 app.post('/logout', requireAuth(), async (c) => {
@@ -65,7 +71,8 @@ app.post('/logout', requireAuth(), async (c) => {
 
 app.get('/me', requireAuth(), async (c) => {
   const user = c.get('user');
-  return c.json({ user: publicUser(user), permissions: await permissionMap(c.env.DB, user) });
+  const tempPermissions = user.is_super_admin ? [] : await getActiveTempPermissions(c.env.DB, user.id);
+  return c.json({ user: publicUser(user), permissions: await permissionMap(c.env.DB, user), temp_permissions: tempPermissions });
 });
 
 // 본인 비밀번호 변경 - 현재 비밀번호 확인 필수. 감사 로그에는 '변경했다'는 사실만 남기고 값은 남기지 않는다.

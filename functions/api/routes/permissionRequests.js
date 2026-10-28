@@ -1,5 +1,5 @@
 import { Hono } from 'hono';
-import { requireAuth, hasPermission, logAudit } from '../../lib/auth.js';
+import { requireAuth, hasPermission, logAudit, buildTempGrantWrites, validateExpiresAt } from '../../lib/auth.js';
 import { PAGE_KEY_SET, ACTIONS } from '../../../shared/permissions.js';
 
 const app = new Hono();
@@ -70,6 +70,22 @@ app.put('/:id/approve', async (c) => {
   const id = c.req.param('id');
   const reqRow = await db.prepare("SELECT * FROM permission_requests WHERE id = ? AND status = 'pending'").bind(id).first();
   if (!reqRow) return c.json({ error: 'not_found' }, 404);
+
+  const body = await c.req.json().catch(() => ({}));
+  if (body.grant_type === 'temporary') {
+    const expiresError = validateExpiresAt(body.expires_at);
+    if (expiresError) return c.json({ error: expiresError }, 400);
+    const writes = await buildTempGrantWrites(db, {
+      actor, userId: reqRow.user_id, pageKey: reqRow.page_key, action: reqRow.action, expiresAt: body.expires_at,
+    });
+    writes.push(
+      db
+        .prepare("UPDATE permission_requests SET status='approved', resolved_at=strftime('%Y-%m-%dT%H:%M:%fZ','now'), resolved_by=? WHERE id=?")
+        .bind(actor.id, id)
+    );
+    await db.batch(writes);
+    return c.json({ ok: true });
+  }
 
   const before = await db
     .prepare('SELECT can_view, can_create, can_edit, can_delete, can_purge FROM user_permissions WHERE user_id = ? AND page_key = ?')
