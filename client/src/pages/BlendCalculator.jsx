@@ -205,7 +205,7 @@ export default function BlendCalculator() {
   useEffect(loadLog, [logFilter, logOrder]);
 
   useEffect(() => {
-    api.get(`/recipes${recipeQ ? `?q=${encodeURIComponent(recipeQ)}` : ''}`).then(setRecipes).catch(() => {});
+    api.get(`/recipes${recipeQ ? `?q=${encodeURIComponent(recipeQ)}` : ''}`).then(setRecipes).catch((e) => setError(e.message));
   }, [recipeQ]);
   useEffect(() => {
     api.get('/production?limit=200').then(setProductions).catch(() => {});

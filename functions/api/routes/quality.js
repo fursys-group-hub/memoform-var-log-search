@@ -61,7 +61,7 @@ app.get('/:productionId', requirePermission('quality', 'view'), async (c) => {
   return c.json(results);
 });
 
-app.put('/:productionId', requirePermission('quality', 'edit'), async (c) => {
+app.put('/:productionId', requirePermission('quality', 'view'), async (c) => {
   const productionId = c.req.param('productionId');
   const db = c.env.DB;
   const actor = c.get('user');
@@ -71,6 +71,13 @@ app.put('/:productionId', requirePermission('quality', 'edit'), async (c) => {
     .prepare('SELECT qi.key AS item_key, qr.value_number, qr.value_text FROM quality_results qr JOIN quality_items qi ON qi.id = qr.quality_item_id WHERE qr.production_id = ?')
     .bind(productionId)
     .all();
+
+  // 이 시편에 기존 검사결과가 있는지(서버가 직접 판단) 로 최초 저장([기록])과 결과 변경([수정])을 구분한다 -
+  // [기록]만 가진 계정이 기존 결과를 덮어쓰지 못하게 한다.
+  const requiredAction = beforeResults.length > 0 ? 'edit' : 'create';
+  if (!(await hasPermission(db, actor, 'quality', requiredAction))) {
+    return c.json({ error: requiredAction === 'create' ? '검사결과를 기록할 권한이 없습니다.' : '검사결과를 수정할 권한이 없습니다.' }, 403);
+  }
 
   const body = await c.req.json();
   const { inspected_at = null, note = null, results = {} } = body;

@@ -5,24 +5,39 @@ import {
 } from '../../lib/materials.js';
 import { validateField, validateNumber, validateWeightAmount } from '../../../shared/validation.js';
 import { buildRecipeName } from '../../../shared/recipeName.js';
-import { requireAuth, requirePermission, logAudit } from '../../lib/auth.js';
+import { requireAuth, requirePermission, hasPermission, logAudit } from '../../lib/auth.js';
 import { diffMaterialRows } from '../../lib/auditDiff.js';
 
 const app = new Hono();
 app.use('*', requireAuth());
 
-app.get('/', requirePermission('recipes', 'view'), async (c) => {
+// 생산기록·배합 계산 화면은 레시피 [열람] 권한이 없어도 레시피 선택·구성 불러오기·계산을 쓸 수 있어야
+// 한다 - 'production' 또는 'blend_calc' 열람 권한만 있으면 아래 두 조회(GET /, GET /:id)를 제한된
+// 컬럼으로 허용한다. 레시피 관리(이름 외 메모·총중량·액비 등)나 수정 권한을 자동으로 주지는 않는다.
+async function canViewRecipesLimited(db, user) {
+  return (await hasPermission(db, user, 'production', 'view')) || (await hasPermission(db, user, 'blend_calc', 'view'));
+}
+// 선택 목록·계산에 실제로 쓰이는 최소 컬럼만(Production.jsx/BlendCalculator.jsx 참고).
+const RECIPE_LIMITED_COLUMNS = 'id, name, product_type, target_density, version_label, size_target_s, size_target_ss, size_target_q, size_target_k_kk, is_active';
+
+app.get('/', async (c) => {
+  const db = c.env.DB;
+  const user = c.get('user');
+  const fullView = await hasPermission(db, user, 'recipes', 'view');
+  if (!fullView && !(await canViewRecipesLimited(db, user))) {
+    return c.json({ error: '이 작업을 수행할 권한이 없습니다.' }, 403);
+  }
   const q = c.req.query('q');
   const productType = c.req.query('product_type');
-  const includeInactive = c.req.query('include_inactive') === '1';
+  const includeInactive = fullView && c.req.query('include_inactive') === '1';
   const conditions = [];
   const params = [];
   if (!includeInactive) conditions.push('is_active = 1');
   if (q) { conditions.push('name LIKE ?'); params.push(`%${q}%`); }
   if (productType) { conditions.push('product_type = ?'); params.push(productType); }
   const where = conditions.length ? `WHERE ${conditions.join(' AND ')}` : '';
-  const { results } = await c.env.DB.prepare(
-    `SELECT * FROM recipes ${where} ORDER BY updated_at DESC`
+  const { results } = await db.prepare(
+    `SELECT ${fullView ? '*' : RECIPE_LIMITED_COLUMNS} FROM recipes ${where} ORDER BY updated_at DESC`
   ).bind(...params).all();
   return c.json(results);
 });
@@ -68,11 +83,18 @@ app.delete('/:id/purge', requirePermission('recipes', 'purge'), async (c) => {
   return c.json({ ok: true });
 });
 
-app.get('/:id', requirePermission('recipes', 'view'), async (c) => {
+app.get('/:id', async (c) => {
   const id = c.req.param('id');
   const db = c.env.DB;
-  const recipe = await db.prepare('SELECT * FROM recipes WHERE id = ?').bind(id).first();
+  const user = c.get('user');
+  const fullView = await hasPermission(db, user, 'recipes', 'view');
+  if (!fullView && !(await canViewRecipesLimited(db, user))) {
+    return c.json({ error: '이 작업을 수행할 권한이 없습니다.' }, 403);
+  }
+  const recipe = await db.prepare(`SELECT ${fullView ? '*' : RECIPE_LIMITED_COLUMNS} FROM recipes WHERE id = ?`).bind(id).first();
   if (!recipe) return c.json({ error: 'not_found' }, 404);
+  // 원료 역할(role)·하위 구성(sub_overrides)도 선택·계산에 필요한 참조 정보이므로 같은 기준(제한 조회
+  // 포함)으로 내려준다 - 레시피 관리 권한과 무관하게 이 두 화면의 계산에 그대로 쓰인다.
   const { results: materials } = await db
     .prepare(
       `SELECT rm.id, rm.material_id, m.name AS material_name, COALESCE(rm.unit, m.unit) AS unit, rm.amount, rm.seq, rm.role, rm.calc_group

@@ -45,6 +45,8 @@ export default function Quality() {
   const returnTo = searchParams.get('return_to') === 'records' && productionId ? `/records/${productionId}` : null;
   const loadRequestRef = useRef(0);
   const initialRef = useRef(null);
+  const [hasExistingResult, setHasExistingResult] = useState(false); // 서버와 동일 기준: 기존 검사결과 존재 여부로 [기록]/[수정] 권한을 구분한다.
+  const requiredQualityAction = hasExistingResult ? 'edit' : 'create';
 
   useEffect(() => {
     // 'production' 열람 권한이 없어도 검사 대상을 고를 수 있어야 하므로, 생산기록 전체 조회가 아니라
@@ -68,7 +70,7 @@ export default function Quality() {
   }
 
   useEffect(() => {
-    if (!productionId) { setValues({}); setLoading(false); initialRef.current = null; return; }
+    if (!productionId) { setValues({}); setLoading(false); initialRef.current = null; setHasExistingResult(false); return; }
     const requestId = ++loadRequestRef.current;
     setSaved(false);
     setLoading(true);
@@ -83,6 +85,7 @@ export default function Quality() {
       setHeader(h);
       setVerdictReason('');
       initialRef.current = { values: v, header: h };
+      setHasExistingResult(results.length > 0);
       setLoading(false);
     }).catch((e) => { if (requestId === loadRequestRef.current) { setError(e.message); setLoading(false); } });
   }, [productionId]);
@@ -114,6 +117,7 @@ export default function Quality() {
       setValues({});
       setHeader(emptyHeader);
       initialRef.current = { values: {}, header: emptyHeader };
+      setHasExistingResult(false); // 삭제 후 다음 저장은 다시 최초 저장([기록])으로 취급한다.
       guard.setDirty(false);
       setSaved(true);
       setError('');
@@ -184,7 +188,7 @@ export default function Quality() {
   }
 
   async function save(andNext) {
-    if (!can('quality', 'edit')) return; // 저장 버튼이 사라져도, 어떤 경로로든 호출되면 한 번 더 막는다.
+    if (!can('quality', requiredQualityAction)) return; // 저장 버튼이 사라져도, 어떤 경로로든 호출되면 한 번 더 막는다.
     if (loading) return;
     if (Object.keys(valueErrors).length > 0) { setError('입력값을 확인하세요.'); return; }
     if (blocksPassWhenIncomplete) {
@@ -518,14 +522,14 @@ export default function Quality() {
               )}
             </div>
           )}
-          {!can('quality', 'edit') && isDirty(initialRef.current, { values, header }) && (
+          {!can('quality', requiredQualityAction) && isDirty(initialRef.current, { values, header }) && (
             <p className="hint-text" style={{ color: 'var(--danger)' }}>
               편집 중 권한이 회수되어 더 이상 저장할 수 없습니다. 입력한 내용은 지워지지 않았으니 필요하면 복사해 두세요.
             </p>
           )}
           <div className="page-actions">
-            <PermissionButton pageKey="quality" action="edit" onClick={() => save(false)} disabled={saving}>{saving ? '저장 중…' : '저장'}</PermissionButton>
-            {can('quality', 'edit') && <button className="btn-ghost" onClick={() => save(true)} disabled={saving}>저장 후 다음 기록 작성</button>}
+            <PermissionButton pageKey="quality" action={requiredQualityAction} onClick={() => save(false)} disabled={saving}>{saving ? '저장 중…' : '저장'}</PermissionButton>
+            {can('quality', requiredQualityAction) && <button className="btn-ghost" onClick={() => save(true)} disabled={saving}>저장 후 다음 기록 작성</button>}
             {returnTo && <button className="btn-ghost" onClick={requestLeave} disabled={saving}>취소</button>}
           </div>
         </div>

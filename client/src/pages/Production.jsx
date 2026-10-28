@@ -61,6 +61,7 @@ export default function Production() {
   const [weatherOpen, setWeatherOpen] = useState(() => !isMobile); // 날씨·참고정보 - 모바일은 기본 접기, PC는 항상 펼침
   const [records, setRecords] = useState([]);
   const [recipes, setRecipes] = useState([]);
+  const [recipesError, setRecipesError] = useState(''); // 레시피 선택 목록을 못 불러온 사유(권한 부족 등) - 빈 목록으로만 보이지 않게 안내한다.
   const [materials, setMaterials] = useState([]);
   const [varDefs, setVarDefs] = useState([]);
   const [editing, setEditing] = useState(null);
@@ -136,7 +137,7 @@ export default function Production() {
 
   useEffect(() => { load(); }, [filters]);
   useEffect(() => {
-    api.get('/recipes').then(setRecipes).catch(() => {});
+    api.get('/recipes').then(setRecipes).catch((e) => setRecipesError(e.message));
     api.get('/settings/similarity').then(setVarDefs).catch(() => {});
     api.get('/materials?order=recent').then(setMaterials).catch(() => {});
     loadDashboard(); // 대시보드·생산기록 통합 화면 상단 요약
@@ -1117,6 +1118,7 @@ export default function Production() {
                   </select>
                   <button type="button" className="btn-ghost" onClick={() => loadRecipeMaterials(editing.recipe_id)} disabled={!editing.recipe_id} title="레시피를 고르면 자동으로 반영되며, 필요하면 여기서 다시 불러올 수 있습니다">구성 다시 불러오기</button>
                 </div>
+                {recipesError && <p className="hint-text" style={{ color: 'var(--danger)' }}>레시피 선택 목록을 불러오지 못했습니다: {recipesError}</p>}
               </div>
               {editing.size && (
                 <div className="field">
