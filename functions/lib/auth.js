@@ -2,11 +2,11 @@
 // 과거 공용 PIN(X-Settings-Token, settings_auth 테이블)은 이 전환과 함께 완전히 대체되었다 -
 // 이 파일은 그 경로를 더 이상 제공하지 않으므로 기존 PIN으로는 어떤 요청도 통과할 수 없다.
 import { PAGE_KEY_SET } from '../../shared/permissions.js';
+import { isWithinAllowedHours } from './businessHours.js';
 
 const SESSION_TTL_MS = 12 * 60 * 60 * 1000; // 12시간 - 기존 설정 토큰 TTL 관례 유지
 const PBKDF2_ITERATIONS = 100000;
-export const MAX_FAILED_ATTEMPTS = 5;
-export const LOCKOUT_MS = 15 * 60 * 1000; // 15분
+export const MAX_FAILED_ATTEMPTS = 5; // 5회 실패 시 영구 잠금(관리자가 reset-password로 발급해야 해제) - 자동 해제는 없다.
 
 function toHex(buf) {
   return [...new Uint8Array(buf)].map((b) => b.toString(16).padStart(2, '0')).join('');
@@ -28,6 +28,12 @@ export async function hashPassword(password) {
   const salt = crypto.getRandomValues(new Uint8Array(16));
   const hash = await pbkdf2(password, salt, PBKDF2_ITERATIONS);
   return `${PBKDF2_ITERATIONS}:${toHex(salt)}:${toHex(hash)}`;
+}
+
+// 계정 영구 잠금 시 '기존 비밀번호 무효화'를 실제로 만족시킨다 - 아무도 알 수 없는 랜덤 문자열을
+// 비밀번호로 재해시해서 저장한다(관리자가 reset-password로 새 임시 비밀번호를 줄 때까지 아무 비밀번호로도 로그인 불가).
+export async function randomUnusablePasswordHash() {
+  return hashPassword(toHex(crypto.getRandomValues(new Uint8Array(32))));
 }
 
 // 바이트 단위 XOR 누적 비교 - 앞에서부터 다르면 바로 끝내지 않아 비교 시간으로 값을 추측하기 어렵게 한다.
@@ -70,7 +76,7 @@ export async function getSessionUser(db, token) {
   if (!token) return null;
   const row = await db
     .prepare(
-      `SELECT u.id, u.username, u.name, u.department, u.is_active, u.is_super_admin, u.must_change_password
+      `SELECT u.id, u.username, u.name, u.department, u.email, u.is_active, u.is_super_admin, u.must_change_password
        FROM sessions s JOIN users u ON u.id = s.user_id
        WHERE s.id = ? AND s.revoked_at IS NULL AND s.expires_at > strftime('%Y-%m-%dT%H:%M:%fZ','now')`
     )
@@ -98,6 +104,7 @@ export function requireAuth() {
 export async function hasPermission(db, user, pageKey, action) {
   if (!user) return false;
   if (user.is_super_admin) return true;
+  if (!(await isWithinAllowedHours(db, user.id))) return false; // 근무시간(08:30~17:30) 외 + 승인된 시간외 예외 없음 → 전체 권한 회수
   const row = await db.prepare('SELECT can_view, can_create, can_edit, can_delete, can_purge FROM user_permissions WHERE user_id = ? AND page_key = ?').bind(user.id, pageKey).first();
   const { results: temps } = await db
     .prepare('SELECT action FROM temp_permissions WHERE user_id = ? AND page_key = ? AND revoked_at IS NULL AND expires_at > ?')
@@ -178,6 +185,11 @@ export function requirePermission(pageKey, action) {
   return async (c, next) => {
     const user = c.get('user');
     if (!user) return c.json({ error: '로그인이 필요합니다.' }, 401);
+    // 근무시간 외 전용 문구로 먼저 막는다(최종관리자는 시간 제한이 없다) - hasPermission도 같은 검사를
+    // 다시 하므로(직접 호출되는 보조 검사 경로까지 포함), 여기서 먼저 걸러도 결과는 항상 일치한다.
+    if (!user.is_super_admin && !(await isWithinAllowedHours(c.env.DB, user.id))) {
+      return c.json({ error: '근무시간(08:30~17:30) 외에는 이용할 수 없습니다. [설정 > 시간외 사용 신청]에서 승인을 요청하세요.', reason: 'after_hours' }, 403);
+    }
     if (!(await hasPermission(c.env.DB, user, pageKey, action))) return c.json({ error: '이 작업을 수행할 권한이 없습니다.' }, 403);
     await next();
   };

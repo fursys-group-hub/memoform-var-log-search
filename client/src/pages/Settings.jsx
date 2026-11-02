@@ -10,7 +10,8 @@ import { BOARD_PRODUCTS, BOARD_SEASONS } from '../lib/blendBoard.js';
 import { useAuth } from '../lib/authContext.jsx';
 import { PermissionButton } from '../components/PermissionGate.jsx';
 import { formatKg } from '../lib/units.js';
-import { formatKstDisplay, kstLocalToUtcIso, formatRemaining } from '../lib/kstDate.js';
+import { formatKstDisplay, kstLocalToUtcIso, formatRemaining, toKstDateString } from '../lib/kstDate.js';
+import { downloadCsv } from '../lib/csvExport.js';
 
 // 원료 수정 시 '사용 중인 기록' 목록(변경을 보류하고 보여줄 때)을 설정 탭 전환·페이지 이동 후
 // 돌아와도 유지하기 위한 모듈 스코프 캐시(새로고침하면 비워짐 - 그 정도는 요구되지 않았다).
@@ -30,6 +31,8 @@ const TABS = [
   { key: 'reactivate', label: '재활성화 리스트', perm: 'recipes' },
   { key: 'users', label: '사용자·권한 관리', perm: 'users' },
   { key: 'audit_log', label: '변경 기록', perm: 'audit_log' },
+  { key: 'security_log', label: '보안 로그', perm: null, superAdminOnly: true },
+  { key: 'after_hours', label: '시간외 사용 신청', perm: null },
   { key: 'password', label: '비밀번호 변경', perm: null },
 ];
 
@@ -42,8 +45,8 @@ function validatePositive(value, label) {
 }
 
 export default function Settings() {
-  const { can, tempPermissions } = useAuth();
-  const visibleTabs = TABS.filter((t) => !t.perm || can(t.perm, 'view'));
+  const { can, tempPermissions, user } = useAuth();
+  const visibleTabs = TABS.filter((t) => (!t.perm || can(t.perm, 'view')) && (!t.superAdminOnly || user?.is_super_admin));
   const [tab, setTab] = useState(() => visibleTabs[0]?.key || 'password');
 
   useEffect(() => {
@@ -89,6 +92,8 @@ export default function Settings() {
       {tab === 'reactivate' && <ReactivatePanel can={can} />}
       {tab === 'users' && <UsersPanel />}
       {tab === 'audit_log' && <AuditLogPanel />}
+      {tab === 'security_log' && <SecurityLogPanel />}
+      {tab === 'after_hours' && <AfterHoursPanel />}
       {tab === 'password' && <PasswordPanel />}
     </div>
   );
@@ -1610,7 +1615,7 @@ function UsersPanel() {
   const { can, user } = useAuth();
   const [list, setList] = useState([]);
   const [error, setError] = useState('');
-  const [form, setForm] = useState({ username: '', name: '', department: '', initial_password: '' });
+  const [form, setForm] = useState({ username: '', name: '', department: '', email: '', initial_password: '' });
   const [creating, setCreating] = useState(false);
   const [editingUser, setEditingUser] = useState(null); // { id, name, department, is_active, is_super_admin }
   const [editError, setEditError] = useState('');
@@ -1639,7 +1644,7 @@ function UsersPanel() {
     setCreating(true);
     try {
       await api.post('/users', form);
-      setForm({ username: '', name: '', department: '', initial_password: '' });
+      setForm({ username: '', name: '', department: '', email: '', initial_password: '' });
       setError('');
       load();
     } catch (e) { setError(e.message); } finally { setCreating(false); }
@@ -1647,13 +1652,13 @@ function UsersPanel() {
 
   function openEdit(u) {
     setEditError('');
-    setEditingUser({ id: u.id, name: u.name, department: u.department, is_active: u.is_active, is_super_admin: u.is_super_admin });
+    setEditingUser({ id: u.id, name: u.name, department: u.department, email: u.email || '', is_active: u.is_active, is_super_admin: u.is_super_admin });
   }
 
   async function saveEdit() {
     try {
       await api.put(`/users/${editingUser.id}`, {
-        name: editingUser.name, department: editingUser.department,
+        name: editingUser.name, department: editingUser.department, email: editingUser.email,
         is_active: editingUser.is_active, is_super_admin: editingUser.is_super_admin,
       });
       setEditingUser(null);
@@ -1748,6 +1753,7 @@ function UsersPanel() {
             <div className="field"><label>아이디</label><input value={form.username} onChange={(e) => setForm((f) => ({ ...f, username: e.target.value }))} /></div>
             <div className="field"><label>이름</label><input value={form.name} onChange={(e) => setForm((f) => ({ ...f, name: e.target.value }))} /></div>
             <div className="field"><label>소속</label><input value={form.department} onChange={(e) => setForm((f) => ({ ...f, department: e.target.value }))} /></div>
+            <div className="field"><label>이메일 (선택 - 계정 잠금 등 알림 수신용)</label><input type="email" value={form.email} onChange={(e) => setForm((f) => ({ ...f, email: e.target.value }))} /></div>
             <div className="field"><label>초기 비밀번호</label><input type="password" autoComplete="off" value={form.initial_password} onChange={(e) => setForm((f) => ({ ...f, initial_password: e.target.value }))} /></div>
           </div>
           <button className="btn-primary" onClick={createUser} disabled={creating}>{creating ? '생성 중…' : '계정 생성'}</button>
@@ -1763,13 +1769,16 @@ function UsersPanel() {
               {list.map((u) => (
                 <tr key={u.id}>
                   <td>{u.username}</td><td>{u.name || '-'}</td><td>{u.department || '-'}</td>
-                  <td><span className={`badge ${u.is_active ? 'badge-ok' : ''}`}>{u.is_active ? '활성' : '비활성'}</span></td>
+                  <td>
+                    <span className={`badge ${u.is_active ? 'badge-ok' : ''}`}>{u.is_active ? '활성' : '비활성'}</span>
+                    {u.is_locked && <span className="badge" style={{ marginLeft: 4, background: 'var(--danger)', color: '#fff' }}>잠김</span>}
+                  </td>
                   <td>{u.is_super_admin ? 'O' : '-'}</td>
                   <td style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
                     <button className="btn-ghost" onClick={() => openEdit(u)}>수정</button>
                     <button className="btn-ghost" onClick={() => openPermissions(u)}>권한</button>
                     <button className="btn-ghost" onClick={() => openTemp(u)}>임시 권한</button>
-                    <button className="btn-ghost" onClick={() => setResetTarget({ id: u.id, username: u.username })}>비밀번호 초기화</button>
+                    <button className={u.is_locked ? 'btn-danger' : 'btn-ghost'} onClick={() => setResetTarget({ id: u.id, username: u.username })}>{u.is_locked ? '임시 비밀번호 발급(잠금 해제)' : '비밀번호 초기화'}</button>
                     <PermissionButton pageKey="users" action="purge" className="btn-danger" onClick={() => setConfirmPurge(u)}>최종 삭제</PermissionButton>
                   </td>
                 </tr>
@@ -1786,11 +1795,12 @@ function UsersPanel() {
               </div>
               <div className="setting-card-row"><span>소속</span><span>{u.department || '-'}</span></div>
               <div className="setting-card-row"><span>최종관리자</span><span>{u.is_super_admin ? 'O' : '-'}</span></div>
+              {u.is_locked && <div className="setting-card-row"><span>잠금</span><span style={{ color: 'var(--danger)' }}>잠김(로그인 실패 5회)</span></div>}
               <div className="mat-card-actions">
                 <button className="btn-ghost" onClick={() => openEdit(u)}>수정</button>
                 <button className="btn-ghost" onClick={() => openPermissions(u)}>권한</button>
                 <button className="btn-ghost" onClick={() => openTemp(u)}>임시 권한</button>
-                <button className="btn-ghost" onClick={() => setResetTarget({ id: u.id, username: u.username })}>비밀번호 초기화</button>
+                <button className={u.is_locked ? 'btn-danger' : 'btn-ghost'} onClick={() => setResetTarget({ id: u.id, username: u.username })}>{u.is_locked ? '임시 비밀번호 발급(잠금 해제)' : '비밀번호 초기화'}</button>
                 <PermissionButton pageKey="users" action="purge" className="btn-danger" onClick={() => setConfirmPurge(u)}>최종 삭제</PermissionButton>
               </div>
             </div>
@@ -1805,6 +1815,7 @@ function UsersPanel() {
             {editError && <div className="error-text">{editError}</div>}
             <div className="field"><label>이름</label><input value={editingUser.name} onChange={(e) => setEditingUser((u) => ({ ...u, name: e.target.value }))} /></div>
             <div className="field"><label>소속</label><input value={editingUser.department} onChange={(e) => setEditingUser((u) => ({ ...u, department: e.target.value }))} /></div>
+            <div className="field"><label>이메일</label><input type="email" value={editingUser.email} onChange={(e) => setEditingUser((u) => ({ ...u, email: e.target.value }))} /></div>
             <label style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
               <input type="checkbox" checked={!!editingUser.is_active} onChange={(e) => setEditingUser((u) => ({ ...u, is_active: e.target.checked }))} /> 활성 계정
             </label>
@@ -1943,6 +1954,7 @@ const TARGET_TYPE_TO_PAGE_KEY = {
   blend_correction: 'blend_correction', user: 'users',
 };
 function targetTypeLabel(targetType) {
+  if (targetType === 'business_hours_exception') return '시간외 사용 신청'; // 위임 가능한 페이지 권한이 아니라 page_key가 없음
   return pageLabel(TARGET_TYPE_TO_PAGE_KEY[targetType] || targetType);
 }
 
@@ -2211,6 +2223,239 @@ function AuditLogPanel() {
               <button className="btn-ghost" onClick={() => setDetail(null)}>닫기</button>
             </div>
           </div>
+        </div>
+      )}
+    </div>
+  );
+}
+
+const LOGIN_EVENT_LABELS = { success: '성공', fail: '실패', locked: '잠금됨(5회 실패)', blocked: '잠긴 계정으로 시도' };
+const CAPTURE_EVENT_LABELS = { printscreen: 'PrintScreen 키 입력', print: '인쇄 시도', visibility_hidden: '화면 이탈(탭 전환 등)' };
+
+const SECURITY_LOG_TYPES = [
+  {
+    key: 'login', label: '로그인 기록', path: '/security/login-log', filename: '로그인기록',
+    columns: [
+      { key: 'occurred_at', label: '시각', fmt: (v) => formatKstDisplay(v) },
+      { key: 'username_attempted', label: '아이디' },
+      { key: 'event_type', label: '결과', fmt: (v) => LOGIN_EVENT_LABELS[v] || v },
+      { key: 'ip', label: 'IP', fmt: (v) => v || '-' },
+      { key: 'user_agent', label: '브라우저', fmt: (v) => v || '-' },
+    ],
+  },
+  {
+    key: 'download', label: '다운로드 기록', path: '/security/download-log', filename: '다운로드기록',
+    columns: [
+      { key: 'occurred_at', label: '시각', fmt: (v) => formatKstDisplay(v) },
+      { key: 'username_snapshot', label: '아이디' },
+      { key: 'filename', label: '파일명' },
+      { key: 'target_label', label: '대상', fmt: (v) => v || '-' },
+      { key: 'download_type', label: '종류' },
+      { key: 'ip', label: 'IP', fmt: (v) => v || '-' },
+    ],
+  },
+  {
+    key: 'capture', label: '캡쳐 시도 기록', path: '/security/capture-log', filename: '캡쳐시도기록',
+    columns: [
+      { key: 'occurred_at', label: '시각', fmt: (v) => formatKstDisplay(v) },
+      { key: 'username_snapshot', label: '아이디' },
+      { key: 'event_type', label: '종류', fmt: (v) => CAPTURE_EVENT_LABELS[v] || v },
+      { key: 'page_path', label: '화면', fmt: (v) => v || '-' },
+      { key: 'context_label', label: '열람 중이던 배합명', fmt: (v) => v || '-' },
+      { key: 'ip', label: 'IP', fmt: (v) => v || '-' },
+    ],
+  },
+];
+
+// 최종관리자 전용 - 로그인 기록·다운로드 기록·캡쳐 시도 기록을 한 화면에서 종류별로 전환해 보고,
+// CSV(엑셀)로 내보낸다. AuditLogPanel과 같은 조회 전용 구조(수정·삭제 없음).
+function SecurityLogPanel() {
+  const [logType, setLogType] = useState('login');
+  const [filters, setFilters] = useState({ user_id: '', from: '', to: '' });
+  const [rows, setRows] = useState([]);
+  const [error, setError] = useState('');
+  const [notifications, setNotifications] = useState([]);
+
+  const typeDef = SECURITY_LOG_TYPES.find((t) => t.key === logType);
+
+  function load() {
+    const params = new URLSearchParams();
+    if (filters.user_id) params.set('user_id', filters.user_id);
+    if (filters.from) params.set('from', filters.from);
+    if (filters.to) params.set('to', filters.to);
+    const qs = params.toString();
+    api.get(`${typeDef.path}${qs ? `?${qs}` : ''}`).then(setRows).catch((e) => setError(e.message));
+  }
+  useEffect(load, [logType]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  function loadNotifications() {
+    api.get('/security/notifications').then(setNotifications).catch(() => {});
+  }
+  useEffect(loadNotifications, []);
+
+  async function markRead(id) {
+    try { await api.put(`/security/notifications/${id}/read`); loadNotifications(); } catch { /* 무시 */ }
+  }
+
+  function exportCsv() {
+    const filename = `${typeDef.filename}_${toKstDateString()}.csv`;
+    const csvColumns = typeDef.columns.map((c) => ({ key: c.key, label: c.label }));
+    downloadCsv(filename, rows.map((r) => Object.fromEntries(typeDef.columns.map((c) => [c.key, c.fmt ? c.fmt(r[c.key]) : r[c.key]]))), csvColumns);
+    api.post('/security/download-log', { filename, target_label: typeDef.label, download_type: 'security_log_csv' }).catch(() => {});
+  }
+
+  const unread = notifications.filter((n) => !n.read_at);
+
+  return (
+    <div>
+      {unread.length > 0 && (
+        <div className="card">
+          <div className="section-title" style={{ marginTop: 0 }}>관리자 알림 ({unread.length}건 안읽음)</div>
+          <ul style={{ margin: 0, paddingLeft: 18, fontSize: 13 }}>
+            {unread.map((n) => (
+              <li key={n.id} style={{ marginBottom: 6 }}>
+                <strong>{n.title}</strong> - {n.body}
+                <button className="btn-ghost" style={{ marginLeft: 8, fontSize: 11, padding: '2px 6px' }} onClick={() => markRead(n.id)}>읽음</button>
+              </li>
+            ))}
+          </ul>
+        </div>
+      )}
+      <div className="card">
+        <div className="section-title" style={{ marginTop: 0 }}>보안 로그</div>
+        <p className="hint-text" style={{ marginTop: -4 }}>조회 전용입니다. 최대 500건까지 표시됩니다.</p>
+        {error && <div className="error-text">{error}</div>}
+        <div className="toolbar" style={{ marginBottom: 8 }}>
+          {SECURITY_LOG_TYPES.map((t) => (
+            <button key={t.key} className={logType === t.key ? 'btn-primary' : 'btn-ghost'} onClick={() => setLogType(t.key)}>{t.label}</button>
+          ))}
+        </div>
+        <div className="grid grid-3">
+          <div className="field"><label>사용자 ID</label><input value={filters.user_id} onChange={(e) => setFilters((f) => ({ ...f, user_id: e.target.value }))} placeholder="숫자(계정 목록의 ID)" /></div>
+          <div className="field"><label>시작일</label><input type="date" value={filters.from} onChange={(e) => setFilters((f) => ({ ...f, from: e.target.value }))} /></div>
+          <div className="field"><label>종료일</label><input type="date" value={filters.to} onChange={(e) => setFilters((f) => ({ ...f, to: e.target.value }))} /></div>
+        </div>
+        <div style={{ display: 'flex', gap: 8 }}>
+          <button className="btn-primary" onClick={load}>검색</button>
+          <button className="btn-ghost" onClick={exportCsv} disabled={rows.length === 0}>CSV(엑셀) 다운로드</button>
+        </div>
+      </div>
+      <div className="card">
+        {rows.length === 0 ? <p className="empty">조건에 맞는 기록이 없습니다.</p> : (
+          <div style={{ overflowX: 'auto' }}>
+            <table>
+              <thead><tr>{typeDef.columns.map((c) => <th key={c.key}>{c.label}</th>)}</tr></thead>
+              <tbody>
+                {rows.map((r) => (
+                  <tr key={r.id}>
+                    {typeDef.columns.map((c) => <td key={c.key}>{c.fmt ? c.fmt(r[c.key]) : (r[c.key] ?? '-')}</td>)}
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        )}
+      </div>
+    </div>
+  );
+}
+
+// 근무시간(08:30~17:30 KST) 외 사용 신청 - 누구나(권한 없이도) 신청/내 목록 조회 가능. 최종관리자는
+// 같은 화면에서 대기 중인 신청을 승인/반려한다.
+function AfterHoursPanel() {
+  const { user } = useAuth();
+  const [form, setForm] = useState({ requested_date: toKstDateString(), start_time: '', end_time: '', reason: '' });
+  const [error, setError] = useState('');
+  const [saving, setSaving] = useState(false);
+  const [mine, setMine] = useState([]);
+  const [pending, setPending] = useState([]);
+  const [pendingError, setPendingError] = useState('');
+
+  function loadMine() { api.get('/business-hours-requests/mine').then(setMine).catch(() => {}); }
+  function loadPending() {
+    if (!user?.is_super_admin) return;
+    api.get('/business-hours-requests/pending').then(setPending).catch((e) => setPendingError(e.message));
+  }
+  useEffect(() => { loadMine(); loadPending(); }, []); // eslint-disable-line react-hooks/exhaustive-deps
+
+  async function submit() {
+    setError('');
+    if (!form.start_time || !form.end_time) { setError('시작·종료 시각을 입력하세요.'); return; }
+    if (!form.reason.trim()) { setError('사유를 입력하세요.'); return; }
+    setSaving(true);
+    try {
+      await api.post('/business-hours-requests', form);
+      setForm({ requested_date: toKstDateString(), start_time: '', end_time: '', reason: '' });
+      loadMine();
+    } catch (e) { setError(e.message); } finally { setSaving(false); }
+  }
+
+  async function approve(id) {
+    try { await api.put(`/business-hours-requests/${id}/approve`); loadPending(); } catch (e) { setPendingError(e.message); }
+  }
+  async function reject(id) {
+    try { await api.put(`/business-hours-requests/${id}/reject`); loadPending(); } catch (e) { setPendingError(e.message); }
+  }
+
+  const STATUS_LABELS = { pending: '대기중', approved: '승인됨', rejected: '반려됨' };
+
+  return (
+    <div>
+      <div className="card">
+        <div className="section-title" style={{ marginTop: 0 }}>시간외 사용 신청</div>
+        <p className="hint-text" style={{ marginTop: -4 }}>근무시간(08:30~17:30)이 아닐 때 사용이 필요하면 날짜·시간대·사유를 입력해 신청하세요. 최종관리자가 승인하면 그 시간대에만 권한이 허용됩니다.</p>
+        {error && <div className="error-text">{error}</div>}
+        <div className="grid grid-3">
+          <div className="field"><label>날짜</label><input type="date" value={form.requested_date} onChange={(e) => setForm((f) => ({ ...f, requested_date: e.target.value }))} /></div>
+          <div className="field"><label>시작 시각</label><input type="time" value={form.start_time} onChange={(e) => setForm((f) => ({ ...f, start_time: e.target.value }))} /></div>
+          <div className="field"><label>종료 시각</label><input type="time" value={form.end_time} onChange={(e) => setForm((f) => ({ ...f, end_time: e.target.value }))} /></div>
+        </div>
+        <div className="field"><label>사유</label><input value={form.reason} onChange={(e) => setForm((f) => ({ ...f, reason: e.target.value }))} placeholder="예: 긴급 생산 대응" /></div>
+        <button className="btn-primary" onClick={submit} disabled={saving}>{saving ? '신청 중…' : '신청하기'}</button>
+      </div>
+
+      <div className="card">
+        <div className="section-title" style={{ marginTop: 0 }}>내 신청 목록</div>
+        {mine.length === 0 ? <p className="empty">신청한 내역이 없습니다.</p> : (
+          <div style={{ overflowX: 'auto' }}>
+            <table>
+              <thead><tr><th>날짜</th><th>시간대</th><th>사유</th><th>상태</th></tr></thead>
+              <tbody>
+                {mine.map((r) => (
+                  <tr key={r.id}>
+                    <td>{r.requested_date}</td><td>{r.start_time}~{r.end_time}</td><td>{r.reason}</td>
+                    <td>{STATUS_LABELS[r.status] || r.status}</td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        )}
+      </div>
+
+      {user?.is_super_admin && (
+        <div className="card">
+          <div className="section-title" style={{ marginTop: 0 }}>승인 대기 중 (최종관리자)</div>
+          {pendingError && <div className="error-text">{pendingError}</div>}
+          {pending.length === 0 ? <p className="empty">대기 중인 신청이 없습니다.</p> : (
+            <div style={{ overflowX: 'auto' }}>
+              <table>
+                <thead><tr><th>신청자</th><th>날짜</th><th>시간대</th><th>사유</th><th></th></tr></thead>
+                <tbody>
+                  {pending.map((r) => (
+                    <tr key={r.id}>
+                      <td>{r.name || r.username}{r.department ? ` (${r.department})` : ''}</td>
+                      <td>{r.requested_date}</td><td>{r.start_time}~{r.end_time}</td><td>{r.reason}</td>
+                      <td style={{ display: 'flex', gap: 6 }}>
+                        <button className="btn-primary" onClick={() => approve(r.id)}>승인</button>
+                        <button className="btn-ghost" onClick={() => reject(r.id)}>반려</button>
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          )}
         </div>
       )}
     </div>

@@ -426,11 +426,13 @@ CREATE TABLE IF NOT EXISTS users (
   password_hash TEXT NOT NULL,
   name TEXT NOT NULL DEFAULT '',
   department TEXT NOT NULL DEFAULT '',
+  email TEXT,
   is_active INTEGER NOT NULL DEFAULT 1,
   is_super_admin INTEGER NOT NULL DEFAULT 0,
   must_change_password INTEGER NOT NULL DEFAULT 1,
   failed_attempts INTEGER NOT NULL DEFAULT 0,
   locked_until TEXT,
+  is_locked INTEGER NOT NULL DEFAULT 0, -- 5회 연속 실패 시 영구 잠금(관리자가 reset-password로만 해제) - locked_until(15분 자동 해제)은 더 이상 쓰지 않는다.
   created_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ','now')),
   updated_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ','now'))
 );
@@ -511,3 +513,73 @@ CREATE TABLE IF NOT EXISTS temp_permissions (
 );
 CREATE INDEX IF NOT EXISTS idx_temp_permissions_user ON temp_permissions(user_id);
 CREATE INDEX IF NOT EXISTS idx_temp_permissions_expires ON temp_permissions(expires_at);
+
+-- 로그인 성공/실패/영구잠금/잠긴계정으로의시도 - 존재하지 않는 아이디로 실패해도 같은 행 모양으로 남는다
+-- (안내 문구를 노출하지 않는 것과 같은 이유로, 로그에서도 계정 존재 여부를 구분하는 컬럼을 따로 안 둔다).
+CREATE TABLE IF NOT EXISTS login_log (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  user_id INTEGER,
+  username_attempted TEXT NOT NULL,
+  event_type TEXT NOT NULL, -- 'success' | 'fail' | 'locked' | 'blocked'
+  ip TEXT,
+  user_agent TEXT,
+  occurred_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ','now'))
+);
+CREATE INDEX IF NOT EXISTS idx_login_log_time ON login_log(occurred_at);
+CREATE INDEX IF NOT EXISTS idx_login_log_user ON login_log(user_id);
+
+-- 근무시간(08:30~17:30 KST) 외 사용 신청 - 행 자체가 신청/승인/반려 이력이다(별도 이력 테이블 없음).
+CREATE TABLE IF NOT EXISTS business_hours_exceptions (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+  requested_date TEXT NOT NULL, -- 'YYYY-MM-DD' (KST)
+  start_time TEXT NOT NULL, -- 'HH:MM' (KST)
+  end_time TEXT NOT NULL, -- 'HH:MM' (KST)
+  reason TEXT NOT NULL,
+  status TEXT NOT NULL DEFAULT 'pending',
+  requested_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ','now')),
+  resolved_at TEXT,
+  resolved_by INTEGER
+);
+CREATE INDEX IF NOT EXISTS idx_bhe_user ON business_hours_exceptions(user_id);
+CREATE INDEX IF NOT EXISTS idx_bhe_status ON business_hours_exceptions(status, requested_date);
+
+-- 다운로드 기록 - 이 앱에서 실제 다운로드는 [블럭 배합 계산] PNG 저장과 보안 로그 CSV 내보내기뿐이다.
+CREATE TABLE IF NOT EXISTS download_log (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  user_id INTEGER,
+  username_snapshot TEXT,
+  filename TEXT NOT NULL,
+  target_label TEXT,
+  download_type TEXT NOT NULL,
+  ip TEXT,
+  occurred_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ','now'))
+);
+CREATE INDEX IF NOT EXISTS idx_download_log_time ON download_log(occurred_at);
+
+-- 캡쳐 시도 추적(최선 노력) - PrintScreen 키 입력·인쇄 시도·화면 이탈만 감지한다. OS 레벨 캡쳐·휴대폰
+-- 촬영은 어떤 웹사이트도 감지할 수 없다(브라우저 구조적 한계) - 이 표는 "완전 차단"이 아니라 "추적용"이다.
+CREATE TABLE IF NOT EXISTS capture_log (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  user_id INTEGER,
+  username_snapshot TEXT,
+  event_type TEXT NOT NULL, -- 'printscreen' | 'print' | 'visibility_hidden'
+  page_path TEXT,
+  context_label TEXT,
+  ip TEXT,
+  occurred_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ','now'))
+);
+CREATE INDEX IF NOT EXISTS idx_capture_log_time ON capture_log(occurred_at);
+
+-- 계정 잠금 등 최종관리자 알림 - 사이트 내 알림(read_at)과 메일 발송 시도 여부(email_sent_at)를 함께 남긴다.
+CREATE TABLE IF NOT EXISTS admin_notifications (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  type TEXT NOT NULL,
+  title TEXT NOT NULL,
+  body TEXT,
+  target_user_id INTEGER,
+  created_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ','now')),
+  read_at TEXT,
+  email_sent_at TEXT
+);
+CREATE INDEX IF NOT EXISTS idx_admin_notif_unread ON admin_notifications(read_at);

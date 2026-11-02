@@ -12,6 +12,7 @@ import { validateField } from '../../../shared/validation.js';
 import { buildRecipeName } from '../../../shared/recipeName.js';
 import { useAuth } from '../lib/authContext.jsx';
 import { PermissionButton } from '../components/PermissionGate.jsx';
+import { setCaptureContext } from '../lib/captureWatch.js';
 
 const emptyForm = {
   name: '', product_type: '', category: '', target_density: '', target_hardness: '', version_label: '', note: '',
@@ -252,6 +253,7 @@ export default function Recipes() {
     setEditing(null);
     const detail = await api.get(`/recipes/${row.id}`);
     if (requestId !== editRequestRef.current) return;
+    setCaptureContext(detail.name);
     const form = {
       id: detail.id,
       name: detail.name,

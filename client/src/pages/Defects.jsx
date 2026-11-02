@@ -8,6 +8,7 @@ import { todayLocal } from '../lib/date.js';
 import { markSearchInactive } from '../lib/searchContext.js';
 import { useAuth } from '../lib/authContext.jsx';
 import { PermissionButton, PermissionRequestModal } from '../components/PermissionGate.jsx';
+import { setCaptureContext } from '../lib/captureWatch.js';
 
 const emptyFilters = { product_type: '', from: '', to: '', defect_type_id: '', status: '', material: '', variable_key: '', value_scope: 'production', variable_value: '', q: '' };
 
@@ -164,6 +165,7 @@ export function DefectsView() {
 
   async function openEdit(row) {
     const d = await api.get(`/defects/${row.id}`);
+    setCaptureContext(d.product_type ? `불량대응 - ${d.product_type}` : null);
     const form = {
       id: d.id,
       occurred_at: d.occurred_at,

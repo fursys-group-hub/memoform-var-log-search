@@ -7,10 +7,14 @@ app.use('*', requireAuth());
 
 function publicUser(u) {
   return {
-    id: u.id, username: u.username, name: u.name, department: u.department,
+    id: u.id, username: u.username, name: u.name, department: u.department, email: u.email || '',
     is_active: !!u.is_active, is_super_admin: !!u.is_super_admin, must_change_password: !!u.must_change_password,
-    created_at: u.created_at,
+    is_locked: !!u.is_locked, created_at: u.created_at,
   };
+}
+
+function isValidEmail(v) {
+  return /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(v);
 }
 
 async function permissionsFor(db, userId) {
@@ -33,16 +37,18 @@ app.get('/', requirePermission('users', 'view'), async (c) => {
 app.post('/', requirePermission('users', 'create'), async (c) => {
   const db = c.env.DB;
   const actor = c.get('user');
-  const { username, name, department, initial_password } = await c.req.json().catch(() => ({}));
+  const { username, name, department, email, initial_password } = await c.req.json().catch(() => ({}));
   if (!username || !String(username).trim()) return c.json({ error: '아이디를 입력하세요.' }, 400);
   if (!name || !String(name).trim()) return c.json({ error: '이름을 입력하세요.' }, 400);
   if (!initial_password || String(initial_password).length < 4) return c.json({ error: '초기 비밀번호를 4자 이상 입력하세요.' }, 400);
+  const trimmedEmail = String(email || '').trim();
+  if (trimmedEmail && !isValidEmail(trimmedEmail)) return c.json({ error: '이메일 형식이 올바르지 않습니다.' }, 400);
   const exists = await db.prepare('SELECT id FROM users WHERE username = ?').bind(username.trim()).first();
   if (exists) return c.json({ error: '이미 사용 중인 아이디입니다.' }, 409);
   const hash = await hashPassword(initial_password);
   const result = await db
-    .prepare('INSERT INTO users (username, password_hash, name, department, must_change_password) VALUES (?, ?, ?, ?, 1)')
-    .bind(username.trim(), hash, name.trim(), (department || '').trim())
+    .prepare('INSERT INTO users (username, password_hash, name, department, email, must_change_password) VALUES (?, ?, ?, ?, ?, 1)')
+    .bind(username.trim(), hash, name.trim(), (department || '').trim(), trimmedEmail || null)
     .run();
   const id = result.meta.last_row_id;
   await db
@@ -50,7 +56,10 @@ app.post('/', requirePermission('users', 'create'), async (c) => {
       `INSERT INTO audit_log (user_id, username_snapshot, name_snapshot, department_snapshot, target_type, target_id, action_type, after_json)
        VALUES (?, ?, ?, ?, 'user', ?, 'create', ?)`
     )
-    .bind(actor.id, actor.username, actor.name, actor.department, String(id), JSON.stringify({ username: username.trim(), name: name.trim(), department: (department || '').trim() }))
+    .bind(
+      actor.id, actor.username, actor.name, actor.department, String(id),
+      JSON.stringify({ username: username.trim(), name: name.trim(), department: (department || '').trim(), email: trimmedEmail })
+    )
     .run();
   return c.json({ id }, 201);
 });
@@ -61,38 +70,47 @@ app.put('/:id', requirePermission('users', 'edit'), async (c) => {
   const id = c.req.param('id');
   const before = await db.prepare('SELECT * FROM users WHERE id = ?').bind(id).first();
   if (!before) return c.json({ error: 'not_found' }, 404);
-  const { name, department, is_active, is_super_admin } = await c.req.json().catch(() => ({}));
+  const { name, department, email, is_active, is_super_admin } = await c.req.json().catch(() => ({}));
+  if (email != null && email !== '' && !isValidEmail(String(email).trim())) return c.json({ error: '이메일 형식이 올바르지 않습니다.' }, 400);
   const nextActive = is_active != null ? !!is_active : !!before.is_active;
   const nextSuperAdmin = is_super_admin != null ? !!is_super_admin : !!before.is_super_admin;
+  const nextEmail = email != null ? String(email).trim() : before.email;
   const losingSuperAdminOrActive = (before.is_super_admin && !nextSuperAdmin) || (before.is_active && !nextActive && before.is_super_admin);
   if (losingSuperAdminOrActive && !(await otherActiveSuperAdminExists(db, before.id))) {
     return c.json({ error: '마지막으로 남은 최종 관리자는 비활성화하거나 관리자 권한을 해제할 수 없습니다.' }, 400);
   }
   await db.batch([
     db
-      .prepare("UPDATE users SET name = COALESCE(?, name), department = COALESCE(?, department), is_active = ?, is_super_admin = ?, updated_at = strftime('%Y-%m-%dT%H:%M:%fZ','now') WHERE id = ?")
-      .bind(name ?? null, department ?? null, nextActive ? 1 : 0, nextSuperAdmin ? 1 : 0, id),
+      .prepare("UPDATE users SET name = COALESCE(?, name), department = COALESCE(?, department), email = ?, is_active = ?, is_super_admin = ?, updated_at = strftime('%Y-%m-%dT%H:%M:%fZ','now') WHERE id = ?")
+      .bind(name ?? null, department ?? null, nextEmail || null, nextActive ? 1 : 0, nextSuperAdmin ? 1 : 0, id),
     logAudit(db, {
       user: actor, targetType: 'user', targetId: id, actionType: 'update',
-      before: { name: before.name, department: before.department, is_active: !!before.is_active, is_super_admin: !!before.is_super_admin },
-      after: { name: name ?? before.name, department: department ?? before.department, is_active: nextActive, is_super_admin: nextSuperAdmin },
+      before: { name: before.name, department: before.department, email: before.email, is_active: !!before.is_active, is_super_admin: !!before.is_super_admin },
+      after: { name: name ?? before.name, department: department ?? before.department, email: nextEmail, is_active: nextActive, is_super_admin: nextSuperAdmin },
     }),
   ]);
   return c.json({ ok: true });
 });
 
+// 관리자가 임시 비밀번호를 발급한다 - 로그인 실패 5회로 영구 잠금된 계정도 이 엔드포인트 하나로
+// 잠금 해제(is_locked=0, failed_attempts=0)까지 함께 처리한다(별도 '잠금 해제' 엔드포인트를 만들지 않음).
 app.put('/:id/reset-password', requirePermission('users', 'edit'), async (c) => {
   const db = c.env.DB;
   const actor = c.get('user');
   const id = c.req.param('id');
   const { new_password } = await c.req.json().catch(() => ({}));
   if (!new_password || String(new_password).length < 4) return c.json({ error: '초기 비밀번호를 4자 이상 입력하세요.' }, 400);
-  const existing = await db.prepare('SELECT id FROM users WHERE id = ?').bind(id).first();
+  const existing = await db.prepare('SELECT id, is_locked FROM users WHERE id = ?').bind(id).first();
   if (!existing) return c.json({ error: 'not_found' }, 404);
   const hash = await hashPassword(new_password);
   await db.batch([
-    db.prepare("UPDATE users SET password_hash = ?, must_change_password = 1, updated_at = strftime('%Y-%m-%dT%H:%M:%fZ','now') WHERE id = ?").bind(hash, id),
-    logAudit(db, { user: actor, targetType: 'user', targetId: id, actionType: 'update', detail: '관리자가 비밀번호를 초기화함' }),
+    db
+      .prepare("UPDATE users SET password_hash = ?, must_change_password = 1, is_locked = 0, failed_attempts = 0, updated_at = strftime('%Y-%m-%dT%H:%M:%fZ','now') WHERE id = ?")
+      .bind(hash, id),
+    logAudit(db, {
+      user: actor, targetType: 'user', targetId: id, actionType: 'update',
+      detail: existing.is_locked ? '관리자가 임시 비밀번호를 발급해 계정 잠금을 해제함' : '관리자가 비밀번호를 초기화함',
+    }),
   ]);
   return c.json({ ok: true });
 });

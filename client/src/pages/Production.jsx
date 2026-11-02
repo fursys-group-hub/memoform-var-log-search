@@ -14,6 +14,7 @@ import { formatKstDisplay } from '../lib/kstDate.js';
 import { markSearchInactive } from '../lib/searchContext.js';
 import { useAuth } from '../lib/authContext.jsx';
 import { PermissionButton } from '../components/PermissionGate.jsx';
+import { setCaptureContext } from '../lib/captureWatch.js';
 import { RecordDetailView } from './RecordDetail.jsx';
 import { diffMaterials, diffVariables, subComponentsChanged, changedComponentKeys, materialChangeKey, hasBaseline } from '../lib/baselineDiff.js';
 import { useIsMobile } from '../lib/useIsMobile.js';
@@ -484,6 +485,7 @@ export default function Production() {
     setEditing(null);
     const detail = await api.get(`/production/${row.id}`);
     if (requestId !== editRequestRef.current) return; // 더 최신 선택이 이미 진행 중이면 이 응답은 버린다
+    setCaptureContext(detail.recipe_name_snapshot || detail.specimen_no || null);
     const variables = {};
     for (const v of detail.variables) variables[v.variable_key] = v.value_number ?? v.value_text ?? '';
     // 현장 측정값(외부온도·습도)과 생산조건의 실내온도·습도는 같은 값이다 - outdoor_temp_c/pct가 있으면 그 값을

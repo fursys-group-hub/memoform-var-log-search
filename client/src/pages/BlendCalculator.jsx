@@ -12,6 +12,7 @@ import { useAuth } from '../lib/authContext.jsx';
 import { PermissionButton } from '../components/PermissionGate.jsx';
 import { validateWeightAmount } from '../../../shared/validation.js';
 import ConfirmDialog from '../components/ConfirmDialog.jsx';
+import { setCaptureContext } from '../lib/captureWatch.js';
 
 // 기본 배합(목표 총량·POL·MDI)은 S·SS·Q·K/KK(내부 식별자 K_KK) 네 가지로 통일한다 - K·KK는 입력·계산·저장을
 // 하나로만 다룬다. 다만 높이 보정은 K·KK의 바닥 면적이 서로 달라(176x215cm vs 190x215cm) 아래 HC_SIZE_OPTIONS처럼
@@ -284,7 +285,7 @@ export default function BlendCalculator() {
     setDownloadNote('');
     clearConfirmation();
     const path = refType === 'recipe' ? `/recipes/${selectedId}` : `/production/${selectedId}`;
-    api.get(path).then(setRefDetail).catch((e) => setError(e.message)).finally(() => setLoadingRef(false));
+    api.get(path).then((d) => { setRefDetail(d); setCaptureContext(d?.name || d?.recipe_name || null); }).catch((e) => setError(e.message)).finally(() => setLoadingRef(false));
   }, [refType, selectedId]);
 
   // 레시피 선택 시 등록된 사이즈별 목표 총량을 자동으로 채운다 - 시험발포 기록 기준에는 적용하지 않는다.
@@ -495,7 +496,9 @@ export default function BlendCalculator() {
     setDownloadNote('');
     try {
       const canvas = drawBlendResultPng(baseName, resultRows);
-      await downloadCanvasPng(canvas, `블럭배합계산_${baseName.replace(/[^\w가-힣-]+/g, '_')}.png`);
+      const filename = `블럭배합계산_${baseName.replace(/[^\w가-힣-]+/g, '_')}.png`;
+      await downloadCanvasPng(canvas, filename);
+      api.post('/security/download-log', { filename, target_label: baseName, download_type: 'blend_calc_png' }).catch(() => {});
       setDownloadNote('다운로드했습니다. (다운로드는 새 확정 기록을 만들지 않습니다 - 확정 시점의 기록 그대로입니다)');
       return true;
     } catch (e) {
@@ -592,7 +595,9 @@ export default function BlendCalculator() {
   async function downloadFromLogRow(row) {
     try {
       const canvas = drawBlendResultPng(row.base_name, row.results || []);
-      await downloadCanvasPng(canvas, `블럭배합계산_${(row.base_name || '기록').replace(/[^\w가-힣-]+/g, '_')}_확정본.png`);
+      const filename = `블럭배합계산_${(row.base_name || '기록').replace(/[^\w가-힣-]+/g, '_')}_확정본.png`;
+      await downloadCanvasPng(canvas, filename);
+      api.post('/security/download-log', { filename, target_label: row.base_name, download_type: 'blend_calc_png' }).catch(() => {});
     } catch (e) {
       setError(e.message);
     }

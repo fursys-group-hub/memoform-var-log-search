@@ -1,3 +1,4 @@
+import { useEffect } from 'react';
 import { Navigate, NavLink, Route, Routes, useLocation, useNavigate } from 'react-router-dom';
 import Login from './pages/Login.jsx';
 import Recipes from './pages/Recipes.jsx';
@@ -17,6 +18,8 @@ import { RequireView } from './components/PermissionGate.jsx';
 import { DirtyGuardProvider, useDirtyGuard } from './lib/dirtyGuard.jsx';
 import { AuthProvider, useAuth } from './lib/authContext.jsx';
 import { SIDEBAR_NAV, BOTTOM_NAV } from './lib/nav.js';
+import { startCaptureWatch } from './lib/captureWatch.js';
+import Watermark from './components/Watermark.jsx';
 
 // 기존 /defects 주소(다른 화면의 "불량 대응 작성" 링크 등)로 들어와도 통합 화면(/search)의
 // 불량 대응 탭으로 보낸다. 쿼리스트링은 그대로 옮기고 tab=defects를 추가로 지정한다.
@@ -43,14 +46,16 @@ function GuardedNavLink({ to, end, className, children }) {
 
 function Shell() {
   const guard = useDirtyGuard();
-  const { user, logout } = useAuth();
+  const { user, logout, withinBusinessHours } = useAuth();
   const navigate = useNavigate();
+  useEffect(() => { startCaptureWatch(); }, []);
   async function doLogout() {
     await logout();
     navigate('/login', { replace: true });
   }
   return (
     <div className="app-shell">
+      <Watermark />
       <aside className="sidebar">
         <div className="brand">
           <span className="brand-mark">FN</span>
@@ -74,6 +79,11 @@ function Shell() {
         )}
       </aside>
       <main className="content">
+        {!withinBusinessHours && !user?.is_super_admin && (
+          <p className="hint-text" style={{ background: '#fdeee3', padding: '8px 12px', borderRadius: 8, margin: '0 0 10px' }}>
+            현재 근무시간(08:30~17:30)이 아니라 모든 권한이 일시적으로 제한됩니다. 지금 사용이 필요하면 [설정 &gt; 시간외 사용 신청]에서 승인을 요청하세요.
+          </p>
+        )}
         <Routes>
           <Route path="/" element={<RequireView pageKey="blend_board"><BlendBoard /></RequireView>} />
           <Route path="/recipes" element={<RequireView pageKey="recipes"><Recipes /></RequireView>} />

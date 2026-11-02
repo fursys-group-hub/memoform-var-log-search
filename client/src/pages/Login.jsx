@@ -58,6 +58,7 @@ export default function Login() {
 function FirstLoginForm({ user, onDone }) {
   const [name, setName] = useState(user.name || '');
   const [department, setDepartment] = useState(user.department || '');
+  const [email, setEmail] = useState(user.email || '');
   const [newPassword, setNewPassword] = useState('');
   const [confirm, setConfirm] = useState('');
   const [error, setError] = useState('');
@@ -72,7 +73,7 @@ function FirstLoginForm({ user, onDone }) {
     if (needsProfile && !name.trim()) { setError('이름을 입력하세요.'); return; }
     setSaving(true);
     try {
-      await api.put('/auth/me/first-login', { name: name.trim(), department: department.trim(), new_password: newPassword });
+      await api.put('/auth/me/first-login', { name: name.trim(), department: department.trim(), email: email.trim(), new_password: newPassword });
       await onDone();
     } catch (err) {
       setError(err.message);
@@ -101,6 +102,10 @@ function FirstLoginForm({ user, onDone }) {
             </div>
           </>
         )}
+        <div className="field">
+          <label htmlFor="fl-email">이메일 (선택 - 계정 잠금 등 알림 수신용)</label>
+          <input id="fl-email" type="email" value={email} onChange={(e) => setEmail(e.target.value)} />
+        </div>
         <div className="field">
           <label htmlFor="fl-new">새 비밀번호</label>
           <input id="fl-new" type="password" value={newPassword} onChange={(e) => setNewPassword(e.target.value)} />

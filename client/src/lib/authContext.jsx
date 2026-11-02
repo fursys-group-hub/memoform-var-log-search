@@ -4,6 +4,22 @@ import { api, setForbiddenHandler } from '../api/client.js';
 const KEY = 'foamnote:session:token';
 const AuthContext = createContext(null);
 
+// 근무시간(08:30~17:30 KST) 경계 계산 - epoch ms는 보는 사람의 브라우저 시간대와 무관한 절대값이므로,
+// '+9시간 이동 후 UTC getter로 읽기'만으로 KST 벽시계 값을 구할 수 있다(서버 businessHours.js와 동일한 방식).
+function kstFieldsFromEpoch(epochMs) {
+  const kst = new Date(epochMs + 9 * 3600000);
+  return { y: kst.getUTCFullYear(), m: kst.getUTCMonth(), d: kst.getUTCDate(), minutesOfDay: kst.getUTCHours() * 60 + kst.getUTCMinutes() };
+}
+const BUSINESS_BOUNDARIES = [8 * 60 + 30, 17 * 60 + 30];
+function nextBusinessBoundaryEpochMs(nowEpochMs = Date.now()) {
+  const { y, m, d, minutesOfDay } = kstFieldsFromEpoch(nowEpochMs);
+  const next = BUSINESS_BOUNDARIES.find((b) => b > minutesOfDay);
+  const targetDay = next != null ? d : d + 1;
+  const targetMin = next != null ? next : BUSINESS_BOUNDARIES[0];
+  const asIfUtc = Date.UTC(y, m, targetDay, Math.floor(targetMin / 60), targetMin % 60);
+  return asIfUtc - 9 * 3600000;
+}
+
 export function getSessionToken() {
   try { return sessionStorage.getItem(KEY); } catch { return null; }
 }
@@ -22,7 +38,9 @@ export function AuthProvider({ children }) {
   const [loading, setLoading] = useState(true);
   const [myRequests, setMyRequests] = useState([]); // 대기 중인 내 권한 신청 - 버튼을 '신청됨'으로 표시하는 데 쓴다
   const [tempPermissions, setTempPermissions] = useState([]); // 내 활성 임시 권한(만료 시각 포함) - '내 임시 권한' 표시용
+  const [withinBusinessHours, setWithinBusinessHours] = useState(true); // 서버가 내려주는 값 그대로(최종관리자는 항상 true)
   const expiryTimerRef = useRef(null);
+  const businessHoursTimerRef = useRef(null);
 
   const refreshRequests = useCallback(async () => {
     try { setMyRequests(await api.get('/permission-requests/mine')); } catch { /* 로그인 전이거나 실패하면 빈 목록 유지 */ }
@@ -30,12 +48,13 @@ export function AuthProvider({ children }) {
 
   const refresh = useCallback(async () => {
     const token = getSessionToken();
-    if (!token) { setUser(null); setPermissions({}); setMyRequests([]); setTempPermissions([]); setLoading(false); return; }
+    if (!token) { setUser(null); setPermissions({}); setMyRequests([]); setTempPermissions([]); setWithinBusinessHours(true); setLoading(false); return; }
     try {
       const res = await api.get('/auth/me');
       setUser(res.user);
       setPermissions(res.permissions || {});
       setTempPermissions(res.temp_permissions || []);
+      setWithinBusinessHours(res.within_business_hours !== false);
       refreshRequests();
     } catch {
       clearSessionToken();
@@ -43,6 +62,7 @@ export function AuthProvider({ children }) {
       setPermissions({});
       setMyRequests([]);
       setTempPermissions([]);
+      setWithinBusinessHours(true);
     } finally {
       setLoading(false);
     }
@@ -64,12 +84,24 @@ export function AuthProvider({ children }) {
     return () => { if (expiryTimerRef.current) clearTimeout(expiryTimerRef.current); };
   }, [tempPermissions, refresh]);
 
+  // 근무시간 경계(08:30/17:30 KST)에 맞춰 능동적으로 다시 조회한다 - 아무것도 클릭하지 않아도 경계를
+  // 지나는 순간 화면이 '권한 회수됨'/'다시 가능함'으로 자연스럽게 바뀌도록 한다. 실제 차단·허용은
+  // 항상 서버가 매 요청마다 다시 계산하므로, 이 타이머는 화면 갱신 시점을 당기는 보조 수단일 뿐이다.
+  useEffect(() => {
+    if (businessHoursTimerRef.current) { clearTimeout(businessHoursTimerRef.current); businessHoursTimerRef.current = null; }
+    if (!user || user.is_super_admin) return undefined;
+    const delay = Math.min(Math.max(1000, nextBusinessBoundaryEpochMs() - Date.now() + 500), 24 * 60 * 60 * 1000);
+    businessHoursTimerRef.current = setTimeout(refresh, delay);
+    return () => { if (businessHoursTimerRef.current) clearTimeout(businessHoursTimerRef.current); };
+  }, [user, withinBusinessHours, refresh]);
+
   async function login(username, password) {
     const res = await api.post('/auth/login', { username, password });
     setSessionToken(res.token);
     setUser(res.user);
     setPermissions(res.permissions || {});
     setTempPermissions(res.temp_permissions || []);
+    setWithinBusinessHours(res.within_business_hours !== false);
     refreshRequests();
     return res.user;
   }
@@ -81,6 +113,7 @@ export function AuthProvider({ children }) {
     setPermissions({});
     setMyRequests([]);
     setTempPermissions([]);
+    setWithinBusinessHours(true);
   }
 
   function can(pageKey, action) {
@@ -99,7 +132,7 @@ export function AuthProvider({ children }) {
   }
 
   return (
-    <AuthContext.Provider value={{ user, permissions, loading, login, logout, can, refresh, myRequests, hasPendingRequest, requestPermission, tempPermissions }}>
+    <AuthContext.Provider value={{ user, permissions, loading, login, logout, can, refresh, myRequests, hasPendingRequest, requestPermission, tempPermissions, withinBusinessHours }}>
       {children}
     </AuthContext.Provider>
   );
