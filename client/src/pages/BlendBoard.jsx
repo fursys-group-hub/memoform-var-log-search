@@ -4,10 +4,8 @@ import { api } from '../api/client.js';
 import { BOARD_PRODUCTS, BOARD_SEASONS } from '../lib/blendBoard.js';
 import { formatKg } from '../lib/units.js';
 import { formatKstDisplay } from '../lib/kstDate.js';
-import { referenceTotals, scaleReference } from '../lib/blend.js';
-import { validateWeightAmount } from '../../../shared/validation.js';
+import { referenceTotals } from '../lib/blend.js';
 import { useIsMobile } from '../lib/useIsMobile.js';
-import { loadLastBlendBoardPick, saveLastBlendBoardPick } from '../lib/lastBlendBoardPick.js';
 import { useAuth } from '../lib/authContext.jsx';
 
 // 메인 배합판은 읽기 전용이다 - 숫자를 여기서 직접 고치지 않는다. 값을 바꾸려면
@@ -33,20 +31,7 @@ export default function BlendBoard() {
   const [slots, setSlots] = useState([]); // [{product_key, season, registration}]
   const [selected, setSelected] = useState(null); // { product_key, season }
   const isMobile = useIsMobile();
-  // 모바일 전용 빠른 보기 선택 - 첫 진입에는 유효한 기본값(첫 제품·계절), 이후에는 기기에 저장된 마지막 선택을 복원한다.
-  const [mobilePick, setMobilePick] = useState(() => {
-    const restored = loadLastBlendBoardPick();
-    if (restored && BOARD_PRODUCTS.includes(restored.product_key) && BOARD_SEASONS.includes(restored.season)) return restored;
-    return { product_key: BOARD_PRODUCTS[0], season: BOARD_SEASONS[0] };
-  });
-  function updateMobilePick(patch) {
-    setMobilePick((p) => {
-      const next = { ...p, ...patch };
-      saveLastBlendBoardPick(next.product_key, next.season);
-      return next;
-    });
-  }
-  const [gridOpen, setGridOpen] = useState(() => !isMobile); // 전체 5x2 표 - 모바일은 기본 접기, PC는 항상 펼침
+  const [gridOpen, setGridOpen] = useState(true); // 전체 5x2 표 - 모바일에서도 기본으로 바로 보여준다
   const [history, setHistory] = useState([]);
   const [historyLoading, setHistoryLoading] = useState(false);
   const [revertingId, setRevertingId] = useState(null);
@@ -66,12 +51,13 @@ export default function BlendBoard() {
     return null;
   }
 
-  // ---------- 상세 팝업의 '테스트 발포 기록' - 블럭 사이즈 배합이 아니라 레시피의 시험용 기준 배합을
-  // 테스트 총 원료량(kg)으로 환산해 생산기록 계획값을 채운다(메인 등록된 블럭 배합·원본 레시피는 그대로 둔다).
-  const [testStart, setTestStart] = useState(null); // { product_key, season, loading, error, recipeId, recipeName, refTotals, totalKg, needsManualPick, pickQuery, pickResults }
+  // ---------- 상세 팝업의 '테스트 발포 기록' - 블럭 사이즈 배합이 아니라 레시피의 시험용 기준 배합(레시피에
+  // 등록된 총 원료량 그대로)으로 생산기록 계획값을 채운다(메인 등록된 블럭 배합·원본 레시피는 그대로 둔다).
+  // 총량을 임의로 줄이거나 늘리는 입력은 여기서 받지 않는다 - 바꾸고 싶으면 생산기록 화면의 [액비 변경하기]를 쓴다.
+  const [testStart, setTestStart] = useState(null); // { product_key, season, loading, error, recipeId, recipeName, refTotals, needsManualPick, pickQuery, pickResults }
 
   async function openTestStart(product_key, season) {
-    setTestStart({ product_key, season, loading: true, error: '', recipeId: null, recipeName: '', refTotals: null, totalKg: '', needsManualPick: false, pickQuery: '', pickResults: [] });
+    setTestStart({ product_key, season, loading: true, error: '', recipeId: null, recipeName: '', refTotals: null, needsManualPick: false, pickQuery: '', pickResults: [] });
     try {
       const recipeId = await resolveRecipeIdForSlot(product_key, season);
       if (recipeId) {
@@ -105,7 +91,7 @@ export default function BlendBoard() {
       const totals = referenceTotals(refMaterials);
       setTestStart((t) => (t ? {
         ...t, loading: false, needsManualPick: false, recipeId, recipeName: recipe.name,
-        refTotals: totals, totalKg: !totals?.error ? String(totals.totalKg) : '',
+        refTotals: totals,
       } : t));
     } catch (e) {
       setTestStart((t) => (t ? { ...t, loading: false, error: e.message } : t));
@@ -120,16 +106,10 @@ export default function BlendBoard() {
 
   function closeTestStart() { setTestStart(null); }
 
-  const testTotalError = testStart ? validateWeightAmount(testStart.totalKg, { required: true, label: '테스트 총 원료량' })
-    || (Number(testStart.totalKg) > 0 ? null : '테스트 총 원료량은 0보다 큰 값이어야 합니다.')
-    : null;
-  const testPreview = testStart?.refTotals && !testStart.refTotals.error && testStart.totalKg && !testTotalError
-    ? scaleReference(testStart.refTotals, testStart.totalKg) : null;
-
   function confirmTestStart() {
-    if (!testStart || testTotalError || !testPreview || !testStart.recipeId) return;
+    if (!testStart || !testStart.refTotals || testStart.refTotals.error || !testStart.recipeId) return;
     navigate('/production', { state: { testStart: {
-      product_key: testStart.product_key, season: testStart.season, recipe_id: testStart.recipeId, totalKg: Number(testStart.totalKg),
+      product_key: testStart.product_key, season: testStart.season, recipe_id: testStart.recipeId, totalKg: testStart.refTotals.totalKg,
     } } });
   }
 
@@ -208,48 +188,6 @@ export default function BlendBoard() {
         <p className="empty no-print">불러오는 중…</p>
       ) : (
         <>
-        {/* 제품·계절을 고르면 그 배합의 사이즈별 표를 버튼·팝업 없이 바로 아래에 보여준다(아래 전체 표의
-            한 칸과 같은 데이터). PC는 전체 표가 이미 한 화면에 들어와 이 카드가 필요 없다. */}
-        <div className="card no-print mobile-only">
-          <div className="section-title" style={{ marginTop: 0 }}>제품·계절로 바로 보기</div>
-          <div className="grid grid-2">
-            <div className="field">
-              <label htmlFor="bb-mobile-product">제품</label>
-              <select id="bb-mobile-product" value={mobilePick.product_key} onChange={(e) => updateMobilePick({ product_key: e.target.value })}>
-                {BOARD_PRODUCTS.map((p) => <option key={p} value={p}>{p}</option>)}
-              </select>
-            </div>
-            <div className="field">
-              <label htmlFor="bb-mobile-season">계절</label>
-              <select id="bb-mobile-season" value={mobilePick.season} onChange={(e) => updateMobilePick({ season: e.target.value })}>
-                {BOARD_SEASONS.map((s) => <option key={s} value={s}>{s}</option>)}
-              </select>
-            </div>
-          </div>
-          {(() => {
-            const mobileSlot = slotOf(mobilePick.product_key, mobilePick.season);
-            const mobileCalc = mobileSlot?.registration?.calc;
-            if (!mobileCalc) return <p className="hint-text" style={{ marginBottom: 8 }}>이 위치는 아직 등록되지 않았습니다(미등록).</p>;
-            return (
-              <div style={{ overflowX: 'auto', marginBottom: 8 }}>
-                <table>
-                  <thead><tr><th>구분</th><th>POL kg</th><th>MDI kg</th><th>합계 kg</th></tr></thead>
-                  <tbody>
-                    {(mobileCalc.results || []).map((r) => (
-                      <tr key={r.label}>
-                        <td>{r.label}</td>
-                        <td>{r.polKg != null ? formatKg(r.polKg) : '—'}</td>
-                        <td>{r.mdiKg != null ? formatKg(r.mdiKg) : '—'}</td>
-                        <td>{r.polKg != null && r.mdiKg != null ? formatKg(r.polKg + r.mdiKg) : '-'}</td>
-                      </tr>
-                    ))}
-                  </tbody>
-                </table>
-              </div>
-            );
-          })()}
-          <button type="button" className="btn-ghost" onClick={() => openDetail(mobilePick.product_key, mobilePick.season)}>상세·이력 보기</button>
-        </div>
         <div className="card blend-board-card">
           {/* 네이티브 <details>는 접혀 있으면 인쇄해도 내용이 안 보인다(브라우저 내부 규칙이라 CSS로
               못 바꿈, 직접 확인함) - 그래서 접기는 일반 토글로 만들고, 인쇄에서는 항상 보이게 한다. */}
@@ -423,24 +361,13 @@ export default function BlendBoard() {
                   <div className="error-text">{testStart.refTotals.error}</div>
                 ) : (
                   <>
-                    <p className="hint-text" style={{ marginTop: -4 }}>테스트 총 원료량 = POL + MDI. 블럭 사이즈 배합이 아니라 이 레시피의 시험용 기준 배합(현재 원료 구성)을 이 총량으로 환산합니다.</p>
-                    <div className="field">
-                      <label>테스트 총 원료량 (kg) - 예: 1.5, 2</label>
-                      <input
-                        type="number" step="any" value={testStart.totalKg}
-                        onChange={(e) => setTestStart((t) => ({ ...t, totalKg: e.target.value }))}
-                        style={testTotalError ? { borderColor: 'var(--danger)' } : undefined}
-                      />
-                      {testTotalError && <div className="error-text" style={{ marginTop: 2 }}>{testTotalError}</div>}
-                    </div>
-                    {testPreview && (
-                      <p className="hint-text">
-                        POL {formatKg(testPreview.polKg)} · MDI {formatKg(testPreview.mdiKg)} · 합계 {formatKg(testPreview.polKg + testPreview.mdiKg)}
-                      </p>
-                    )}
+                    <p className="hint-text" style={{ marginTop: -4 }}>블럭 사이즈 배합이 아니라 이 레시피의 시험용 기준 배합(현재 원료 구성)을 레시피에 등록된 총량 그대로 적용합니다. 총량·비율을 바꾸려면 생산기록 화면의 [액비 변경하기]를 쓰세요.</p>
+                    <p className="hint-text">
+                      총 원료량 {formatKg(testStart.refTotals.totalKg)} (POL {formatKg(testStart.refTotals.polKg)} · MDI {formatKg(testStart.refTotals.mdiKg)})
+                    </p>
                     <div className="modal-actions">
                       <button className="btn-ghost" onClick={closeTestStart}>취소</button>
-                      <button className="btn-primary" onClick={confirmTestStart} disabled={!!testTotalError || !testPreview}>테스트 발포 기록</button>
+                      <button className="btn-primary" onClick={confirmTestStart}>테스트 발포 기록</button>
                     </div>
                   </>
                 )}
