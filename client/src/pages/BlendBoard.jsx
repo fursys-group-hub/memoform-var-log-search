@@ -53,22 +53,40 @@ export default function BlendBoard() {
 
   // ---------- 상세 팝업의 '테스트 발포 기록' - 블럭 사이즈 배합이 아니라 레시피의 시험용 기준 배합(레시피에
   // 등록된 총 원료량 그대로)으로 생산기록 계획값을 채운다(메인 등록된 블럭 배합·원본 레시피는 그대로 둔다).
-  // 총량을 임의로 줄이거나 늘리는 입력은 여기서 받지 않는다 - 바꾸고 싶으면 생산기록 화면의 [액비 변경하기]를 쓴다.
-  const [testStart, setTestStart] = useState(null); // { product_key, season, loading, error, recipeId, recipeName, refTotals, needsManualPick, pickQuery, pickResults }
+  // 총량을 임의로 줄이거나 늘리는 입력은 받지 않고(바꾸려면 생산기록 화면의 [액비 변경하기]를 쓴다), 레시피를
+  // 바로 확정할 수 있으면 확인 팝업 없이 곧장 생산기록 화면으로 이동한다 - 팝업은 레시피를 자동으로 찾지
+  // 못했거나(여러 후보 중 직접 선택 필요) 총량을 계산할 수 없을 때(오류 안내)만 띄운다.
+  const [testStarting, setTestStarting] = useState(false); // 버튼 클릭 → 이동 사이의 짧은 조회 중 표시
+  const [testStart, setTestStart] = useState(null); // 팝업이 필요한 경우만: { product_key, season, loading, error, recipeId, recipeName, refTotals, needsManualPick, pickQuery, pickResults }
+
+  // 레시피가 정해졌을 때 총량을 계산해 바로 이동한다. 계산할 수 없으면(POL·MDI 역할 원료 누락 등) 그
+  // 사유만 보여주는 팝업을 띈다(확인 후 다시 진행할 방법이 없으므로 재입력을 받지 않고 안내만 한다).
+  async function tryStartTest(product_key, season, recipeId) {
+    const recipe = await api.get(`/recipes/${recipeId}`);
+    const refMaterials = (recipe.materials || []).map((m) => ({ name: m.material_name, amount: m.amount, unit: m.unit, role: m.role, calc_group: m.calc_group }));
+    const totals = referenceTotals(refMaterials);
+    if (!totals?.error) {
+      navigate('/production', { state: { testStart: { product_key, season, recipe_id: recipeId, totalKg: totals.totalKg } } });
+      return;
+    }
+    setTestStart({ product_key, season, loading: false, error: '', recipeId, recipeName: recipe.name, refTotals: totals, needsManualPick: false, pickQuery: '', pickResults: [] });
+  }
 
   async function openTestStart(product_key, season) {
-    setTestStart({ product_key, season, loading: true, error: '', recipeId: null, recipeName: '', refTotals: null, needsManualPick: false, pickQuery: '', pickResults: [] });
+    setTestStarting(true);
     try {
       const recipeId = await resolveRecipeIdForSlot(product_key, season);
       if (recipeId) {
-        await loadTestRecipe(recipeId);
+        await tryStartTest(product_key, season, recipeId);
       } else {
         // 기준(레시피)을 찾을 수 없다 - 임의로 추정하지 않고 직접 선택을 요구한다.
         const list = await api.get(`/recipes?product_type=${encodeURIComponent(product_key)}`);
-        setTestStart((t) => (t ? { ...t, loading: false, needsManualPick: true, pickResults: list } : t));
+        setTestStart({ product_key, season, loading: false, error: '', recipeId: null, recipeName: '', refTotals: null, needsManualPick: true, pickQuery: '', pickResults: list });
       }
     } catch (e) {
-      setTestStart((t) => (t ? { ...t, loading: false, error: e.message } : t));
+      setTestStart({ product_key, season, loading: false, error: e.message, recipeId: null, recipeName: '', refTotals: null, needsManualPick: false, pickQuery: '', pickResults: [] });
+    } finally {
+      setTestStarting(false);
     }
   }
 
@@ -83,16 +101,12 @@ export default function BlendBoard() {
     }
   }
 
+  // 수동 선택(또는 오류 뒤 '다른 레시피 선택')에서 레시피를 고른 경우 - 역시 성공하면 팝업 없이 바로 이동한다.
   async function loadTestRecipe(recipeId) {
+    const { product_key, season } = testStart;
     setTestStart((t) => (t ? { ...t, loading: true, error: '' } : t));
     try {
-      const recipe = await api.get(`/recipes/${recipeId}`);
-      const refMaterials = (recipe.materials || []).map((m) => ({ name: m.material_name, amount: m.amount, unit: m.unit, role: m.role, calc_group: m.calc_group }));
-      const totals = referenceTotals(refMaterials);
-      setTestStart((t) => (t ? {
-        ...t, loading: false, needsManualPick: false, recipeId, recipeName: recipe.name,
-        refTotals: totals,
-      } : t));
+      await tryStartTest(product_key, season, recipeId);
     } catch (e) {
       setTestStart((t) => (t ? { ...t, loading: false, error: e.message } : t));
     }
@@ -105,13 +119,6 @@ export default function BlendBoard() {
   }
 
   function closeTestStart() { setTestStart(null); }
-
-  function confirmTestStart() {
-    if (!testStart || !testStart.refTotals || testStart.refTotals.error || !testStart.recipeId) return;
-    navigate('/production', { state: { testStart: {
-      product_key: testStart.product_key, season: testStart.season, recipe_id: testStart.recipeId, totalKg: testStart.refTotals.totalKg,
-    } } });
-  }
 
   function load() {
     setLoading(true);
@@ -289,7 +296,7 @@ export default function BlendBoard() {
                 <p className="hint-text">합계는 저장된 POL+MDI를 그대로 더한 값입니다. 여기서 원료량을 임의로 조정하지 않습니다.</p>
 
                 <div className="modal-actions" style={{ justifyContent: 'flex-start' }}>
-                  <button className="btn-ghost" onClick={() => openTestStart(selected.product_key, selected.season)}>테스트 발포 기록</button>
+                  <button className="btn-ghost" onClick={() => openTestStart(selected.product_key, selected.season)} disabled={testStarting}>{testStarting ? '불러오는 중…' : '테스트 발포 기록'}</button>
                   <button className="btn-ghost" onClick={() => goToBlendCalc(selected.product_key, selected.season)}>블럭 배합 계산</button>
                 </div>
 
@@ -352,25 +359,15 @@ export default function BlendBoard() {
                 <div className="modal-actions"><button className="btn-ghost" onClick={closeTestStart}>취소</button></div>
               </>
             ) : (
+              // 총량을 계산할 수 있으면 이 팝업을 띄우지 않고 바로 이동하므로(tryStartTest), 여기까지
+              // 온 경우는 항상 오류가 있는 경우다 - 다른 레시피를 고르거나 닫는 것 외에 할 수 있는 일이 없다.
               <>
                 <p style={{ fontSize: 13 }}>
                   기준 레시피: <strong>{testStart.recipeName}</strong>{' '}
                   <button className="btn-ghost" style={{ fontSize: 11, padding: '2px 6px' }} onClick={() => setTestStart((t) => ({ ...t, needsManualPick: true, pickResults: [] }))}>다른 레시피 선택</button>
                 </p>
-                {testStart.refTotals?.error ? (
-                  <div className="error-text">{testStart.refTotals.error}</div>
-                ) : (
-                  <>
-                    <p className="hint-text" style={{ marginTop: -4 }}>블럭 사이즈 배합이 아니라 이 레시피의 시험용 기준 배합(현재 원료 구성)을 레시피에 등록된 총량 그대로 적용합니다. 총량·비율을 바꾸려면 생산기록 화면의 [액비 변경하기]를 쓰세요.</p>
-                    <p className="hint-text">
-                      총 원료량 {formatKg(testStart.refTotals.totalKg)} (POL {formatKg(testStart.refTotals.polKg)} · MDI {formatKg(testStart.refTotals.mdiKg)})
-                    </p>
-                    <div className="modal-actions">
-                      <button className="btn-ghost" onClick={closeTestStart}>취소</button>
-                      <button className="btn-primary" onClick={confirmTestStart}>테스트 발포 기록</button>
-                    </div>
-                  </>
-                )}
+                <div className="error-text">{testStart.refTotals?.error}</div>
+                <div className="modal-actions"><button className="btn-ghost" onClick={closeTestStart}>닫기</button></div>
               </>
             )}
           </div>
