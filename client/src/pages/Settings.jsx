@@ -1934,6 +1934,154 @@ function UsersPanel() {
   );
 }
 
+// 변경 기록 상세 - before_json/after_json 원시 JSON을 그대로 보여주면 코드처럼 보여 바로 확인하기
+// 어렵다는 피드백에 따라, "항목 / 변경전 / 변경후" 줄 목록으로 바꾼다. 원료 구성·블럭 배합 계산 결과·
+// 품질검사 결과·사용자 권한처럼 배열/맵으로 저장되는 필드는 전용 포맷으로, 나머지는 평면 값 비교로 보여준다.
+const TARGET_TYPE_TO_PAGE_KEY = {
+  recipe: 'recipes', production: 'production', quality_result: 'quality', defect: 'defects',
+  material: 'materials', blend_download: 'blend_calc', blend_board: 'blend_board',
+  blend_correction: 'blend_correction', user: 'users',
+};
+function targetTypeLabel(targetType) {
+  return pageLabel(TARGET_TYPE_TO_PAGE_KEY[targetType] || targetType);
+}
+
+const ACTION_TYPE_LABELS = {
+  create: '등록', update: '수정', delete: '삭제', restore: '복원', purge: '최종삭제',
+  password_change: '비밀번호 변경', permission_change: '권한 변경',
+  temp_permission_grant: '임시 권한 부여/연장', temp_permission_revoke: '임시 권한 회수',
+};
+function actionTypeLabel(actionType) { return ACTION_TYPE_LABELS[actionType] || actionType; }
+
+const AUDIT_FIELD_LABELS = {
+  name: '이름', product_type: '제품구분', production_date: '생산일자', specimen_no: '시편번호',
+  lot: 'LOT', occurred_at: '발생일시', description: '내용', status: '상태', cause: '원인',
+  action_taken: '조치', code: '코드', unit: '단위', default_role: '기본 역할', is_active: '사용 여부',
+  is_super_admin: '최종관리자', department: '소속', label: '명칭', weight: '가중치',
+  min_value: '최소값', max_value: '최대값', is_enabled: '사용', data_type: '값 종류',
+  width_cm: '가로(cm)', depth_cm: '세로(cm)', factor: '보정계수', product_key: '제품', season: '계절',
+  recipe_id: '레시피', ref_type: '기준 종류', ref_id: '기준 ID', base_name: '기준명',
+  version_label: '버전', note: '비고', key: '키', calc_id: '계산 ID',
+  page_key: '페이지', action: '작업', expires_at: '만료 시각', revoked: '회수됨',
+};
+function auditFieldLabel(key) { return AUDIT_FIELD_LABELS[key] || key; }
+
+function auditFieldValue(key, v) {
+  if (v === null || v === undefined || v === '') return '(없음)';
+  if (typeof v === 'boolean') return v ? '예' : '아니오';
+  if (key === 'page_key') return pageLabel(v);
+  if (key === 'action') return ACTION_LABELS[v] || v;
+  if (key === 'is_active' || key === 'is_enabled') return v ? '사용' : '미사용';
+  if (['expires_at', 'revoked_at', 'granted_at', 'occurred_at', 'production_date'].includes(key)) {
+    return /^\d{4}-\d{2}-\d{2}$/.test(String(v)) ? String(v) : formatKstDisplay(v); // 날짜만 있으면 그대로, 시각까지 있으면 한국시간으로
+  }
+  return String(v);
+}
+
+// 원료 행(레시피/생산기록 materials, 원료 하위 구성 components) - "(역할) 원료명 투입량단위" 줄 목록으로.
+function auditMaterialRows(rows) {
+  if (!Array.isArray(rows) || rows.length === 0) return '(없음)';
+  return rows.map((r) => {
+    const name = r.material_name || r.name || (r.material_id != null ? `#${r.material_id}` : '-');
+    const role = r.role ? `(${r.role}) ` : '';
+    const amount = r.amount != null ? `${r.amount}${r.unit || ''}` : '(없음)';
+    return `${role}${name} ${amount}`;
+  }).join(', ');
+}
+
+// 블럭 배합 계산 결과(S/SS/Q/K/KK별 POL·MDI) - "S: POL 42.9 / MDI 19.3" 줄 목록으로.
+function auditBlendResults(rows) {
+  if (!Array.isArray(rows) || rows.length === 0) return '(없음)';
+  return rows.map((r) => {
+    const parts = [];
+    if (r.polKg != null) parts.push(`POL ${r.polKg}`);
+    if (r.mdiKg != null) parts.push(`MDI ${r.mdiKg}`);
+    return `${r.label}: ${parts.join(' / ') || '-'}`;
+  }).join(', ');
+}
+
+// 블럭 배합 계산의 사이즈별 목표 총량({S:1.2, SS:1.5,...}) - "S 1.2 / SS 1.5" 줄로.
+function auditSizeMap(sizes) {
+  if (!sizes || typeof sizes !== 'object') return '(없음)';
+  const parts = Object.entries(sizes).filter(([, v]) => v != null && v !== '').map(([k, v]) => `${k} ${v}`);
+  return parts.length ? parts.join(' / ') : '(없음)';
+}
+
+// 품질검사 결과 - before는 저장 로직이 남긴 [{item_key,value_number,value_text}] 배열, after는
+// {item_key: 값} 평면 맵으로 서버가 비대칭으로 남긴다 - 둘 다 평면 맵으로 맞춰 같은 항목끼리 비교한다.
+function normalizeQualityResults(v) {
+  if (!v) return {};
+  if (Array.isArray(v)) return Object.fromEntries(v.map((r) => [r.item_key, r.value_number ?? r.value_text ?? '']));
+  return v;
+}
+
+// 사용자 권한 배열([{page_key, view, create, edit, delete, purge}]) - 페이지별로 켜진 작업만 나열해 비교.
+function auditPermissionRow(p) {
+  if (!p) return '권한 없음';
+  const ons = ['view', 'create', 'edit', 'delete', 'purge'].filter((k) => p[k]).map((k) => ACTION_LABELS[k] || k);
+  return ons.length ? ons.join('·') : '권한 없음';
+}
+function auditPermissionLines(beforeArr, afterArr) {
+  const byPage = new Map();
+  for (const p of beforeArr || []) byPage.set(p.page_key, { before: p, after: null });
+  for (const p of afterArr || []) byPage.set(p.page_key, { ...(byPage.get(p.page_key) || { before: null }), after: p });
+  const lines = [];
+  for (const [pk, { before, after }] of byPage) {
+    const b = auditPermissionRow(before);
+    const a = auditPermissionRow(after);
+    if (b === a) continue;
+    lines.push({ label: pageLabel(pk), before: b, after: a });
+  }
+  return lines;
+}
+
+// 평면 스칼라 객체 비교 - 값이 같은 필드는 생략한다. excludeKeys는 위에서 전용 포맷으로 이미 처리한 키.
+function auditScalarDiff(before, after, excludeKeys = []) {
+  const keys = new Set([...Object.keys(before || {}), ...Object.keys(after || {})]);
+  const lines = [];
+  for (const k of keys) {
+    if (excludeKeys.includes(k)) continue;
+    const b = before ? before[k] : undefined;
+    const a = after ? after[k] : undefined;
+    if (JSON.stringify(b ?? null) === JSON.stringify(a ?? null)) continue;
+    lines.push({ label: auditFieldLabel(k), before: auditFieldValue(k, b), after: auditFieldValue(k, a) });
+  }
+  return lines;
+}
+
+// before_json/after_json(이미 JSON.parse된 값)을 target_type에 맞춰 "항목/변경전/변경후" 줄 목록으로.
+function buildAuditLines(targetType, actionType, beforeObj, afterObj) {
+  if (targetType === 'user' && actionType === 'permission_change') return auditPermissionLines(beforeObj, afterObj);
+  const lines = [];
+  const exclude = [];
+  if ((targetType === 'recipe' || targetType === 'production') && (beforeObj?.materials || afterObj?.materials)) {
+    exclude.push('materials');
+    lines.push({ label: '원료 구성', before: auditMaterialRows(beforeObj?.materials), after: auditMaterialRows(afterObj?.materials) });
+  }
+  if (targetType === 'material' && (beforeObj?.components || afterObj?.components)) {
+    exclude.push('components');
+    lines.push({ label: '하위 구성', before: auditMaterialRows(beforeObj?.components), after: auditMaterialRows(afterObj?.components) });
+  }
+  if (targetType === 'blend_download') {
+    if (beforeObj?.results || afterObj?.results) {
+      exclude.push('results');
+      lines.push({ label: '계산 결과', before: auditBlendResults(beforeObj?.results), after: auditBlendResults(afterObj?.results) });
+    }
+    if (beforeObj?.sizes || afterObj?.sizes) {
+      exclude.push('sizes');
+      lines.push({ label: '목표 총량', before: auditSizeMap(beforeObj?.sizes), after: auditSizeMap(afterObj?.sizes) });
+    }
+  }
+  if (targetType === 'quality_result') {
+    exclude.push('results');
+    const b = normalizeQualityResults(beforeObj?.results);
+    const a = normalizeQualityResults(afterObj?.results);
+    lines.push(...auditScalarDiff(b, a).map((l) => ({ ...l, label: `검사항목 - ${l.label}` })));
+  }
+  lines.push(...auditScalarDiff(beforeObj, afterObj, exclude));
+  return lines;
+}
+
 // 최종 관리자만 보이는 탭 - 조회만 가능하고(수정·삭제 불가), 사용자/기간/대상종류/작업종류로 검색한다.
 function AuditLogPanel() {
   const [filters, setFilters] = useState({ user_id: '', from: '', to: '', target_type: '', action_type: '' });
@@ -1962,6 +2110,17 @@ function AuditLogPanel() {
     try { return JSON.stringify(JSON.parse(text), null, 2); } catch { return text; }
   }
 
+  // 상세 모달의 before_json/after_json을 파싱해 "항목/변경전/변경후" 줄로 바꾼다 - 저장된 형식이
+  // 예상과 달라 파싱에 실패하면(원래 없어야 할 경우) 원시 JSON 그대로 보여주는 쪽으로만 되돌아간다.
+  function parseJsonSafe(text) {
+    if (!text) return null;
+    try { return JSON.parse(text); } catch { return undefined; }
+  }
+  const detailBefore = detail ? parseJsonSafe(detail.before_json) : null;
+  const detailAfter = detail ? parseJsonSafe(detail.after_json) : null;
+  const detailParseFailed = detailBefore === undefined || detailAfter === undefined;
+  const detailLines = detail && !detailParseFailed ? buildAuditLines(detail.target_type, detail.action_type, detailBefore, detailAfter) : [];
+
   return (
     <div>
       <div className="card">
@@ -1989,8 +2148,8 @@ function AuditLogPanel() {
                     <tr key={r.id}>
                       <td>{formatKstDisplay(r.action_at)}</td>
                       <td>{r.name_snapshot || r.username_snapshot || '-'}{r.department_snapshot ? ` (${r.department_snapshot})` : ''}</td>
-                      <td>{r.target_type}{r.target_id ? ` #${r.target_id}` : ''}</td>
-                      <td>{r.action_type}</td>
+                      <td>{targetTypeLabel(r.target_type)}{r.target_id ? ` #${r.target_id}` : ''}</td>
+                      <td>{actionTypeLabel(r.action_type)}</td>
                       <td><button className="btn-ghost" onClick={() => openDetail(r)}>상세</button></td>
                     </tr>
                   ))}
@@ -2000,7 +2159,7 @@ function AuditLogPanel() {
             <div className="setting-cards">
               {rows.map((r) => (
                 <div className="setting-card" key={r.id}>
-                  <div className="setting-card-title"><span>{r.target_type}{r.target_id ? ` #${r.target_id}` : ''} · {r.action_type}</span></div>
+                  <div className="setting-card-title"><span>{targetTypeLabel(r.target_type)}{r.target_id ? ` #${r.target_id}` : ''} · {actionTypeLabel(r.action_type)}</span></div>
                   <div className="setting-card-row"><span>시간</span><span>{formatKstDisplay(r.action_at)}</span></div>
                   <div className="setting-card-row"><span>사용자</span><span>{r.name_snapshot || r.username_snapshot || '-'}</span></div>
                   <div className="mat-card-actions"><button className="btn-ghost" onClick={() => openDetail(r)}>상세</button></div>
@@ -2014,21 +2173,40 @@ function AuditLogPanel() {
       {detail && (
         <div className="modal-backdrop" onClick={() => setDetail(null)}>
           <div className="modal" onClick={(e) => e.stopPropagation()} style={{ maxWidth: 640 }}>
-            <h2>변경 기록 상세</h2>
+            <h2>'{targetTypeLabel(detail.target_type)}' 페이지 변경 기록</h2>
             <p style={{ fontSize: 13 }}>
-              {formatKstDisplay(detail.action_at)} · {detail.name_snapshot || detail.username_snapshot || '-'}{detail.department_snapshot ? ` (${detail.department_snapshot})` : ''} · {detail.target_type}{detail.target_id ? ` #${detail.target_id}` : ''} · {detail.action_type}
+              {formatKstDisplay(detail.action_at)} · {detail.name_snapshot || detail.username_snapshot || '-'}{detail.department_snapshot ? ` (${detail.department_snapshot})` : ''}{detail.target_id ? ` · #${detail.target_id}` : ''} · {actionTypeLabel(detail.action_type)}
             </p>
             {detail.detail && <p className="hint-text">{detail.detail}</p>}
-            <div className="grid grid-2">
-              <div>
-                <label>변경 전</label>
-                <pre style={{ fontSize: 12, background: 'var(--surface-muted, #f5f5f5)', padding: 8, borderRadius: 6, overflow: 'auto', maxHeight: 300 }}>{prettyJson(detail.before_json)}</pre>
+            {detailParseFailed ? (
+              <div className="grid grid-2">
+                <div>
+                  <label>변경 전</label>
+                  <pre style={{ fontSize: 12, background: 'var(--surface-muted, #f5f5f5)', padding: 8, borderRadius: 6, overflow: 'auto', maxHeight: 300 }}>{prettyJson(detail.before_json)}</pre>
+                </div>
+                <div>
+                  <label>변경 후</label>
+                  <pre style={{ fontSize: 12, background: 'var(--surface-muted, #f5f5f5)', padding: 8, borderRadius: 6, overflow: 'auto', maxHeight: 300 }}>{prettyJson(detail.after_json)}</pre>
+                </div>
               </div>
-              <div>
-                <label>변경 후</label>
-                <pre style={{ fontSize: 12, background: 'var(--surface-muted, #f5f5f5)', padding: 8, borderRadius: 6, overflow: 'auto', maxHeight: 300 }}>{prettyJson(detail.after_json)}</pre>
+            ) : detailLines.length === 0 ? (
+              <p className="hint-text">값이 바뀐 항목이 없습니다.</p>
+            ) : (
+              <div style={{ overflowX: 'auto' }}>
+                <table>
+                  <thead><tr><th>항목</th><th>변경 전</th><th>변경 후</th></tr></thead>
+                  <tbody>
+                    {detailLines.map((l, idx) => (
+                      <tr key={idx}>
+                        <td>{l.label}</td>
+                        <td style={{ whiteSpace: 'pre-wrap' }}>{l.before}</td>
+                        <td style={{ whiteSpace: 'pre-wrap' }}>{l.after}</td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
               </div>
-            </div>
+            )}
             <div className="modal-actions">
               <button className="btn-ghost" onClick={() => setDetail(null)}>닫기</button>
             </div>
