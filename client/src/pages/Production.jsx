@@ -828,7 +828,8 @@ export default function Production() {
       return;
     }
     setRatioChange({
-      totalKg: polyolFromRoles + mdiFromRoles,
+      totalKg: String(polyolFromRoles + mdiFromRoles),
+      originalTotalKg: polyolFromRoles + mdiFromRoles,
       originalRatio: liquidRatioFromRoles,
       originalPolKg: polyolFromRoles,
       originalMdiKg: mdiFromRoles,
@@ -837,7 +838,7 @@ export default function Production() {
   }
 
   function doApplyRatioChange() {
-    const recalc = recalcFromTotalRatio(editing.materials, ratioChange.totalKg, Number(ratioChange.newRatio));
+    const recalc = recalcFromTotalRatio(editing.materials, Number(ratioChange.totalKg), Number(ratioChange.newRatio));
     if (recalc.error) return; // 버튼이 막혀 있어야 하지만 방어적으로 한 번 더 확인
     setEditing((e) => ({
       ...e,
@@ -858,11 +859,14 @@ export default function Production() {
     doApplyRatioChange();
   }
 
+  const ratioTotalError = ratioChange
+    ? (validateNumber(ratioChange.totalKg, { required: true, min: 0.000001, label: '원료 총량' }) || (Number(ratioChange.totalKg) > 0 ? null : '원료 총량은 0보다 큰 값이어야 합니다.'))
+    : null;
   const ratioInputError = ratioChange
     ? (validateNumber(ratioChange.newRatio, { required: true, min: 0.000001, label: '액비' }) || (Number(ratioChange.newRatio) > 0 ? null : '액비는 0보다 큰 값이어야 합니다.'))
     : null;
-  const ratioPreview = ratioChange && !ratioInputError
-    ? recalcFromTotalRatio(editing.materials, ratioChange.totalKg, Number(ratioChange.newRatio))
+  const ratioPreview = ratioChange && !ratioTotalError && !ratioInputError
+    ? recalcFromTotalRatio(editing.materials, Number(ratioChange.totalKg), Number(ratioChange.newRatio))
     : null;
 
   async function save() {
@@ -1481,36 +1485,48 @@ export default function Production() {
           <div className="modal" onClick={(e) => e.stopPropagation()} style={{ maxWidth: 440 }}>
             <h2>액비 변경</h2>
             <p className="hint-text" style={{ marginTop: 0 }}>
-              총량(kg)은 그대로 두고 액비(POL 100 : MDI R)만 바꿔 POL·MDI 계획량을 다시 나눕니다. 각 POL·MDI 그룹 안의 원료 비율은 유지됩니다.
+              원료 총량(kg)과 액비(POL 100 : MDI R)를 바꿔 POL·MDI 계획량을 다시 나눕니다. 각 POL·MDI 그룹 안의 원료 비율은 유지됩니다.
             </p>
             <div className="grid grid-2">
-              <div className="field"><label>현재 총량</label><div style={{ padding: '8px 2px' }}>{formatKg(ratioChange.totalKg)}</div></div>
-              <div className="field"><label>현재 액비 (POL 100 : MDI)</label><div style={{ padding: '8px 2px' }}>{ratioChange.originalRatio}</div></div>
+              <div className="field">
+                <label htmlFor="pd-new-total">새 원료 총량 (kg) - 현재 {formatKg(ratioChange.originalTotalKg)}</label>
+                <input
+                  id="pd-new-total" type="number" step="any" value={ratioChange.totalKg}
+                  onChange={(e) => setRatioChange((r) => ({ ...r, totalKg: e.target.value }))}
+                  style={ratioTotalError ? { borderColor: 'var(--danger)' } : undefined}
+                />
+                {ratioTotalError && <div className="error-text" style={{ marginTop: 2 }}>{ratioTotalError}</div>}
+              </div>
+              <div className="field">
+                <label htmlFor="pd-new-ratio">새 액비 (POL 100 : MDI) - 현재 {ratioChange.originalRatio}</label>
+                <input
+                  id="pd-new-ratio" type="number" step="any" value={ratioChange.newRatio}
+                  onChange={(e) => setRatioChange((r) => ({ ...r, newRatio: e.target.value }))}
+                  style={ratioInputError ? { borderColor: 'var(--danger)' } : undefined}
+                />
+                {ratioInputError && <div className="error-text" style={{ marginTop: 2 }}>{ratioInputError}</div>}
+              </div>
             </div>
-            <div className="field">
-              <label htmlFor="pd-new-ratio">새 액비 (POL 100 : MDI)</label>
-              <input
-                id="pd-new-ratio" type="number" step="any" value={ratioChange.newRatio}
-                onChange={(e) => setRatioChange((r) => ({ ...r, newRatio: e.target.value }))}
-                style={ratioInputError ? { borderColor: 'var(--danger)' } : undefined}
-              />
-              {ratioInputError && <div className="error-text" style={{ marginTop: 2 }}>{ratioInputError}</div>}
-            </div>
-            {!ratioInputError && ratioPreview?.error && <div className="error-text">{ratioPreview.error}</div>}
-            {!ratioInputError && ratioPreview && !ratioPreview.error && (
+            {!ratioTotalError && !ratioInputError && ratioPreview?.error && <div className="error-text">{ratioPreview.error}</div>}
+            {!ratioTotalError && !ratioInputError && ratioPreview && !ratioPreview.error && (
               <div style={{ overflowX: 'auto' }}>
                 <table>
-                  <thead><tr><th></th><th>POL (kg)</th><th>MDI (kg)</th></tr></thead>
+                  <thead><tr><th></th><th>POL (kg)</th><th>MDI (kg)</th><th>합계 (kg)</th></tr></thead>
                   <tbody>
-                    <tr><td>변경 전</td><td>{formatKg(ratioChange.originalPolKg)}</td><td>{formatKg(ratioChange.originalMdiKg)}</td></tr>
-                    <tr><td>변경 후</td><td style={{ fontWeight: 700, color: 'var(--primary-dark)' }}>{formatKg(ratioPreview.polKg)}</td><td style={{ fontWeight: 700, color: 'var(--primary-dark)' }}>{formatKg(ratioPreview.mdiKg)}</td></tr>
+                    <tr><td>변경 전</td><td>{formatKg(ratioChange.originalPolKg)}</td><td>{formatKg(ratioChange.originalMdiKg)}</td><td>{formatKg(ratioChange.originalTotalKg)}</td></tr>
+                    <tr>
+                      <td>변경 후</td>
+                      <td style={{ fontWeight: 700, color: 'var(--primary-dark)' }}>{formatKg(ratioPreview.polKg)}</td>
+                      <td style={{ fontWeight: 700, color: 'var(--primary-dark)' }}>{formatKg(ratioPreview.mdiKg)}</td>
+                      <td style={{ fontWeight: 700, color: 'var(--primary-dark)' }}>{formatKg(ratioPreview.polKg + ratioPreview.mdiKg)}</td>
+                    </tr>
                   </tbody>
                 </table>
               </div>
             )}
             <div className="modal-actions">
               <button className="btn-ghost" onClick={() => setRatioChange(null)}>취소</button>
-              <button className="btn-primary" onClick={applyRatioChange} disabled={!!ratioInputError || !ratioPreview || !!ratioPreview.error}>적용</button>
+              <button className="btn-primary" onClick={applyRatioChange} disabled={!!ratioTotalError || !!ratioInputError || !ratioPreview || !!ratioPreview.error}>적용</button>
             </div>
           </div>
         </div>
