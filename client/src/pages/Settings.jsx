@@ -1671,6 +1671,7 @@ function UsersPanel() {
     try {
       await api.put(`/users/${resetTarget.id}/reset-password`, { new_password: resetPassword });
       setResetTarget(null); setResetPassword(''); setResetError('');
+      load(); // 잠금 해제(is_locked) 등 목록 상태가 바뀌므로 새로고침 없이 바로 반영한다.
     } catch (e) { setResetError(e.message); }
   }
 
