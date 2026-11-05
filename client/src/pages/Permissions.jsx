@@ -309,6 +309,11 @@ function UsersPanel() {
   const [permDraft, setPermDraft] = useState({}); // page_key -> { view, create, edit, delete, purge }
   const [permError, setPermError] = useState('');
   const [permSaving, setPermSaving] = useState(false);
+  // 계정 생성 직후 '초기 권한 설정' 흐름 전용 상태 - 초기 비밀번호는 이 흐름에서만, 메모리에만 들고
+  // 있다가 모달을 닫으면(나중에 설정/닫기) 함께 지운다. 서버에 다시 보내거나 로그에 남기지 않는다.
+  const [newAccount, setNewAccount] = useState(null); // { id, username, name, department, is_super_admin, is_active, initial_password }
+  const [noticeText, setNoticeText] = useState(''); // 권한 저장 완료 후 생성되는 로그인 안내문
+  const [noticeCopied, setNoticeCopied] = useState(false);
   const [confirmPurge, setConfirmPurge] = useState(null);
   const [tempUser, setTempUser] = useState(null); // 임시 권한 관리 중인 사용자
   const [tempRows, setTempRows] = useState([]);
@@ -326,11 +331,61 @@ function UsersPanel() {
     }
     setCreating(true);
     try {
-      await api.post('/users', form);
+      const { id } = await api.post('/users', form);
+      // 생성 API는 is_super_admin을 받지 않으므로(그 필드는 계정 수정에서만 바꿀 수 있다) 새 계정은
+      // 항상 일반 계정·활성 상태로 만들어진다 - 안내문 생성 시 그대로 사용한다.
+      setNewAccount({
+        id, username: form.username.trim(), name: form.name.trim(), department: form.department.trim(),
+        is_super_admin: false, is_active: true, initial_password: form.initial_password,
+      });
+      setPermDraft(Object.fromEntries(PAGE_KEYS.map((p) => [p.key, { view: false, create: false, edit: false, delete: false, purge: false }])));
+      setPermError('');
+      setNoticeText('');
+      setPermUser({ id, username: form.username.trim() });
       setForm({ username: '', name: '', department: '', email: '', initial_password: '' });
       setError('');
       load();
     } catch (e) { setError(e.message); } finally { setCreating(false); }
+  }
+
+  // 권한 모달을 완전히 닫는다 - 새 계정 흐름이었다면 초기 비밀번호를 포함한 상태를 전부 비운다.
+  function closePermModal() {
+    setPermUser(null);
+    setNewAccount(null);
+    setNoticeText('');
+    setNoticeCopied(false);
+    setPermError('');
+  }
+
+  // 실제로 저장된 권한(permDraft)을 바탕으로 로그인 안내문을 만든다 - 최종관리자는 페이지별 나열 대신
+  // '전체 페이지 관리 권한'으로, 권한이 없으면 '부여된 페이지 권한 없음'으로 표시한다.
+  function buildLoginNotice(account, draft) {
+    const permLines = account.is_super_admin
+      ? ['전체 페이지 관리 권한']
+      : PAGE_KEYS
+          .map((p) => {
+            const row = draft[p.key];
+            const actions = ACTIONS.filter((a) => (a !== 'purge' || p.hasPurge) && row?.[a]);
+            return actions.length ? `- ${p.label} — ${actions.map((a) => ACTION_LABELS[a]).join(', ')}` : null;
+          })
+          .filter(Boolean);
+    const permBlock = permLines.length === 0 ? '부여된 페이지 권한 없음' : (account.is_super_admin ? permLines[0] : permLines.join('\n'));
+    return [
+      'https://foamnote-app.pages.dev/login', '',
+      `ID : ${account.username}`, `P.W : ${account.initial_password}`, '',
+      '폼노트 접속 링크와 로그인 정보를 공유드립니다.', '최초 로그인 시 비밀번호를 변경해 주세요.', '',
+      `계정 유형 : ${account.is_super_admin ? '최종관리자' : '일반 계정'}`,
+      `계정 상태 : ${account.is_active ? '활성' : '비활성'}`, '',
+      '현재 권한', permBlock,
+    ].join('\n');
+  }
+
+  async function copyNotice() {
+    try {
+      await navigator.clipboard.writeText(noticeText);
+      setNoticeCopied(true);
+      setTimeout(() => setNoticeCopied(false), 2000);
+    } catch { setPermError('복사에 실패했습니다. 안내문을 직접 선택해 복사하세요.'); }
   }
 
   function openEdit(u) {
@@ -360,6 +415,9 @@ function UsersPanel() {
 
   function openPermissions(u) {
     setPermError('');
+    setNewAccount(null);
+    setNoticeText('');
+    setNoticeCopied(false);
     const byKey = Object.fromEntries(u.permissions.map((p) => [p.page_key, p]));
     setPermDraft(Object.fromEntries(PAGE_KEYS.map((p) => [
       p.key, byKey[p.key] || { view: false, create: false, edit: false, delete: false, purge: false },
@@ -381,7 +439,10 @@ function UsersPanel() {
     try {
       const permissions = PAGE_KEYS.map((p) => ({ page_key: p.key, ...permDraft[p.key] }));
       await api.put(`/users/${permUser.id}/permissions`, { permissions });
-      setPermUser(null);
+      // 새 계정 흐름이면 모달을 닫지 않고 방금 저장된 권한으로 로그인 안내문을 보여준다. 실패하면
+      // catch로 빠져 permUser/newAccount가 그대로 남아 있으므로 같은 계정에서 저장을 다시 시도할 수 있다.
+      if (newAccount) setNoticeText(buildLoginNotice(newAccount, permDraft));
+      else setPermUser(null);
       load();
     } catch (e) { setPermError(e.message); } finally { setPermSaving(false); }
   }
@@ -531,31 +592,45 @@ function UsersPanel() {
       )}
 
       {permUser && (
-        <div className="modal-backdrop" onClick={() => setPermUser(null)}>
+        <div className="modal-backdrop" onClick={closePermModal}>
           <div className="modal" onClick={(e) => e.stopPropagation()} style={{ maxWidth: 640 }}>
-            <h2>'{permUser.username}' 권한</h2>
+            <h2>'{permUser.username}' {newAccount ? '초기 권한 설정' : '권한'}</h2>
             {permError && <div className="error-text">{permError}</div>}
-            <div className="desktop-only-table">
-              <table>
-                <thead><tr><th>페이지</th><th>열람</th><th>기록</th><th>수정</th><th>삭제</th><th>최종 삭제</th></tr></thead>
-                <tbody>
-                  {PAGE_KEYS.map((p) => (
-                    <tr key={p.key}>
-                      <td>{p.label}</td>
-                      {['view', 'create', 'edit', 'delete'].map((action) => (
-                        <td key={action}><input type="checkbox" checked={!!permDraft[p.key]?.[action]} onChange={() => togglePerm(p.key, action)} /></td>
+            {noticeText ? (
+              <>
+                <p className="hint-text">권한 저장이 완료되었습니다. 아래 안내문을 복사해 전달하세요.</p>
+                <pre style={{ whiteSpace: 'pre-wrap', wordBreak: 'break-word', background: '#f5f5f5', padding: 12, borderRadius: 8, fontSize: 13, fontFamily: 'inherit' }}>{noticeText}</pre>
+                <div className="modal-actions">
+                  <button className="btn-ghost" onClick={closePermModal}>닫기</button>
+                  <button className="btn-primary" onClick={copyNotice}>{noticeCopied ? '복사됨' : '안내문 복사'}</button>
+                </div>
+              </>
+            ) : (
+              <>
+                {newAccount && <p className="hint-text" style={{ marginTop: -4 }}>'{newAccount.username}' 계정이 생성되었습니다. 지금 권한을 설정하거나, 나중에 [권한] 목록에서 설정할 수 있습니다.</p>}
+                <div className="desktop-only-table">
+                  <table>
+                    <thead><tr><th>페이지</th><th>열람</th><th>기록</th><th>수정</th><th>삭제</th><th>최종 삭제</th></tr></thead>
+                    <tbody>
+                      {PAGE_KEYS.map((p) => (
+                        <tr key={p.key}>
+                          <td>{p.label}</td>
+                          {['view', 'create', 'edit', 'delete'].map((action) => (
+                            <td key={action}><input type="checkbox" checked={!!permDraft[p.key]?.[action]} onChange={() => togglePerm(p.key, action)} /></td>
+                          ))}
+                          <td>{p.hasPurge ? <input type="checkbox" checked={!!permDraft[p.key]?.purge} onChange={() => togglePerm(p.key, 'purge')} /> : '-'}</td>
+                        </tr>
                       ))}
-                      <td>{p.hasPurge ? <input type="checkbox" checked={!!permDraft[p.key]?.purge} onChange={() => togglePerm(p.key, 'purge')} /> : '-'}</td>
-                    </tr>
-                  ))}
-                </tbody>
-              </table>
-            </div>
-            <p className="hint-text">기록·수정·삭제·최종 삭제 중 하나라도 켜면 열람이 자동으로 함께 켜집니다.</p>
-            <div className="modal-actions">
-              <button className="btn-ghost" onClick={() => setPermUser(null)} disabled={permSaving}>취소</button>
-              <button className="btn-primary" onClick={savePermissions} disabled={permSaving}>{permSaving ? '저장 중…' : '저장'}</button>
-            </div>
+                    </tbody>
+                  </table>
+                </div>
+                <p className="hint-text">기록·수정·삭제·최종 삭제 중 하나라도 켜면 열람이 자동으로 함께 켜집니다.</p>
+                <div className="modal-actions">
+                  <button className="btn-ghost" onClick={closePermModal} disabled={permSaving}>{newAccount ? '나중에 설정' : '취소'}</button>
+                  <button className="btn-primary" onClick={savePermissions} disabled={permSaving}>{permSaving ? '저장 중…' : '저장'}</button>
+                </div>
+              </>
+            )}
           </div>
         </div>
       )}
