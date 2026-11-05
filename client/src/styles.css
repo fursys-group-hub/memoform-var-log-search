@@ -432,6 +432,36 @@ tr:hover td { background: #fafaff; }
   50% { transform: translateY(-5px); }
 }
 
+/* 20초 조작 없음 / 의미 없는 페이지 이동 5회 연속 - 커지면서 손을 흔들어 눈에 띄게 한다. */
+.help-mascot-fab.attention {
+  animation: none;
+  transform: scale(1.22);
+  transition: transform 0.25s ease;
+}
+.help-mascot-fab.attention #mascot-arm {
+  animation: mascot-wave 0.45s ease-in-out 6;
+  transform-origin: 82px 58px;
+}
+@keyframes mascot-wave {
+  0%, 100% { transform: rotate(-10deg); }
+  50% { transform: rotate(32deg); }
+}
+
+.help-mascot-bubble {
+  position: fixed; left: calc(220px + 20px); bottom: 90px; z-index: 36;
+  background: #fff; color: var(--text); font-size: 13px; font-weight: 700;
+  padding: 8px 14px; border-radius: 14px; box-shadow: 0 4px 14px rgba(20, 20, 40, 0.2);
+  cursor: pointer; white-space: nowrap; animation: help-bubble-in 0.25s ease-out;
+}
+.help-mascot-bubble::after {
+  content: ''; position: absolute; left: 18px; bottom: -5px;
+  width: 11px; height: 11px; background: #fff; transform: rotate(45deg);
+}
+@keyframes help-bubble-in {
+  from { opacity: 0; transform: translateY(6px); }
+  to { opacity: 1; transform: translateY(0); }
+}
+
 .help-mascot-restore {
   position: fixed; left: 220px; bottom: 110px; z-index: 35;
   width: 26px; height: 42px; border: none; border-radius: 0 10px 10px 0;
@@ -468,6 +498,7 @@ tr:hover td { background: #fafaff; }
 @media (max-width: 860px) {
   .help-mascot-fab { left: 12px; bottom: calc(76px + env(safe-area-inset-bottom, 0px)); width: 50px; height: 50px; }
   .help-mascot-restore { left: 0; bottom: calc(160px + env(safe-area-inset-bottom, 0px)); }
+  .help-mascot-bubble { left: 12px; bottom: calc(136px + env(safe-area-inset-bottom, 0px)); white-space: normal; max-width: 200px; }
   .help-panel {
     left: 0; right: 0; bottom: 0; width: auto; max-width: none; max-height: 70vh;
     border-radius: 16px 16px 0 0; padding-bottom: env(safe-area-inset-bottom, 0px);

@@ -2,12 +2,16 @@
 // 보여주고, 답변은 짧은 설명 + 최대 3단계 + [위치 보기]/[이동] 버튼으로만 구성한다. 입력·저장을
 // 대신 실행하지 않고, 권한이 없는 화면으로 이동하면 그 화면의 기존 RequireView/PermissionButton이
 // 그대로 '권한 신청하기'를 보여준다(여기서 권한을 별도로 검사하지 않음 - 기존 흐름을 그대로 탄다).
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { useLocation, useNavigate } from 'react-router-dom';
 import { getDefaultTopicsForPath, searchTopics } from '../lib/helpContent.js';
 import { queuePendingHighlight, scrollToAndHighlight, takePendingHighlight } from '../lib/helpHighlight.js';
 
 const HIDDEN_KEY = 'foamnote:help:hidden';
+const IDLE_MS = 20000; // 20초 이상 조작이 없으면 손을 흔든다
+const NAV_DWELL_MS = 4000; // 이 시간 안에 또 다른 페이지로 넘어가면 '그냥 훑어보기'로 센다
+const NAV_STREAK_TARGET = 5; // 의미 없는 이동이 5회 연속 쌓이면 손을 흔든다
+const ATTENTION_SHOW_MS = 6000; // 흔들기/말풍선 노출 시간(이후 저절로 접힘 - 계속 떠 있지 않음)
 
 function loadHidden() {
   try {
@@ -31,6 +35,11 @@ export default function HelpMascot() {
   const [open, setOpen] = useState(false);
   const [query, setQuery] = useState('');
   const [topic, setTopic] = useState(null);
+  const [attention, setAttention] = useState(false); // 손 흔들기 + 말풍선 상태
+  const attentionHideTimerRef = useRef(null);
+  const lastNavAtRef = useRef(Date.now());
+  const navStreakRef = useRef(0);
+  const isFirstNavRef = useRef(true);
 
   // 화면을 옮기면 답변 보기·검색어를 초기화한다 - 다른 화면의 답변이 열린 채로 남지 않게.
   useEffect(() => {
@@ -57,6 +66,61 @@ export default function HelpMascot() {
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [location.pathname, location.search]);
+
+  function triggerAttention() {
+    setAttention(true);
+    clearTimeout(attentionHideTimerRef.current);
+    attentionHideTimerRef.current = setTimeout(() => setAttention(false), ATTENTION_SHOW_MS);
+  }
+
+  function dismissAttention() {
+    setAttention(false);
+    clearTimeout(attentionHideTimerRef.current);
+  }
+
+  // 20초 이상 조작(마우스 이동·클릭·키 입력·스크롤·터치)이 없으면 손을 흔든다. 패널이 열려 있거나
+  // 마스코트 자체를 숨긴 상태에서는 재촉할 필요가 없으니 돌리지 않는다.
+  useEffect(() => {
+    if (hidden || open) return;
+    let idleTimer = setTimeout(triggerAttention, IDLE_MS);
+    function rearmIdle() {
+      clearTimeout(idleTimer);
+      idleTimer = setTimeout(triggerAttention, IDLE_MS);
+    }
+    // 마우스만 움직인 건 '보고 있다'는 뜻이라 타이머만 다시 돌리고, 떠 있던 말풍선은 그대로 둔다
+    // (뜨자마자 커서가 살짝만 움직여도 바로 사라지면 눈에 띌 틈이 없다).
+    function onPassiveActivity() { rearmIdle(); }
+    // 클릭·키 입력·스크롤처럼 실제로 뭔가 하고 있다는 신호는 타이머도 돌리고 말풍선도 바로 접는다.
+    function onDeliberateActivity() { rearmIdle(); dismissAttention(); }
+    window.addEventListener('mousemove', onPassiveActivity, { passive: true });
+    const deliberate = ['mousedown', 'keydown', 'scroll', 'touchstart'];
+    deliberate.forEach((ev) => window.addEventListener(ev, onDeliberateActivity, { passive: true }));
+    return () => {
+      clearTimeout(idleTimer);
+      window.removeEventListener('mousemove', onPassiveActivity);
+      deliberate.forEach((ev) => window.removeEventListener(ev, onDeliberateActivity));
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [hidden, open, location.pathname]);
+
+  // 페이지를 옮긴 간격이 짧게(NAV_DWELL_MS 안에) 5번 연속 이어지면 '그 사이 아무것도 안 하고 페이지만
+  // 넘기는 중'으로 보고 손을 흔든다. 한 페이지에 충분히 머물렀다면(간격이 길면) 스트릭을 끊는다.
+  useEffect(() => {
+    if (isFirstNavRef.current) {
+      isFirstNavRef.current = false;
+      lastNavAtRef.current = Date.now();
+      return;
+    }
+    const now = Date.now();
+    const dwell = now - lastNavAtRef.current;
+    lastNavAtRef.current = now;
+    navStreakRef.current = dwell < NAV_DWELL_MS ? navStreakRef.current + 1 : 0;
+    if (navStreakRef.current >= NAV_STREAK_TARGET) {
+      navStreakRef.current = 0;
+      if (!hidden && !open) triggerAttention();
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [location.pathname]);
 
   const defaultTopics = useMemo(() => getDefaultTopicsForPath(location.pathname), [location.pathname]);
   const results = query.trim() ? searchTopics(query) : defaultTopics;
@@ -103,11 +167,26 @@ export default function HelpMascot() {
     );
   }
 
+  function onFabClick() {
+    dismissAttention();
+    setOpen((o) => !o);
+  }
+
   return (
     <>
-      <button type="button" className="help-mascot-fab" onClick={() => setOpen((o) => !o)} aria-label="도움말 열기" title="사용법 도움말">
+      <button
+        type="button"
+        className={`help-mascot-fab${attention ? ' attention' : ''}`}
+        onClick={onFabClick}
+        aria-label="도움말 열기"
+        title="사용법 도움말"
+      >
         <MascotSvg />
       </button>
+
+      {attention && !open && (
+        <div className="help-mascot-bubble" onClick={onFabClick}>도움이 필요하신가요?</div>
+      )}
 
       {open && (
         <div className="help-panel" role="dialog" aria-label="사용법 도움말">
@@ -176,7 +255,7 @@ function MascotSvg() {
       <ellipse cx="33" cy="108" rx="10" ry="7" fill="#F3DFAE" />
       <ellipse cx="67" cy="108" rx="10" ry="7" fill="#F3DFAE" />
       <ellipse cx="13" cy="76" rx="9" ry="11" fill="#F6E7C2" />
-      <ellipse cx="88" cy="68" rx="9" ry="11" fill="#F6E7C2" transform="rotate(-20 88 68)" />
+      <ellipse id="mascot-arm" cx="88" cy="68" rx="9" ry="11" fill="#F6E7C2" transform="rotate(-20 88 68)" />
       <rect x="14" y="40" width="72" height="66" rx="22" fill="#F8EACB" />
       <rect x="26" y="54" width="15" height="42" rx="6" fill="var(--primary, #7c6ff0)" />
       <rect x="59" y="54" width="15" height="42" rx="6" fill="var(--primary, #7c6ff0)" />
