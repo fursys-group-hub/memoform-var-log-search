@@ -43,13 +43,13 @@ app.get('/', requirePermission('notices', 'view'), async (c) => {
 // 리터럴 경로(/popup)는 반드시 '/:id'보다 먼저 등록해야 한다 - Hono는 등록 순서대로 매칭하므로,
 // '/:id'가 먼저면 'popup'이 id 값으로 잡혀 이 라우트에 절대 도달하지 못한다(recipes.js의
 // '/inactive-list' 등 기존 파일들도 같은 이유로 전부 '/:id'보다 앞에 둔다).
-// 로그인 후 팝업으로 띄울 공지 1건(없으면 null) - 게시 중 + 팝업 표시 + 노출기간 내 + 내가 아직
-// '하루 동안 안 보기'로 숨기지 않은 것 중 가장 최신 1건.
+// 로그인 후 팝업으로 띄울 공지 전체(최신순) - 게시 중 + 팝업 표시 + 노출기간 내 + 내가 아직 '하루 동안
+// 안 보기'로 숨기지 않은 것 전부. 화면에서 1/2 표시와 [이전][다음]으로 여러 건을 넘겨볼 수 있다.
 app.get('/popup', requirePermission('notices', 'view'), async (c) => {
   const db = c.env.DB;
   const user = c.get('user');
   const now = new Date().toISOString();
-  const n = await db
+  const { results } = await db
     .prepare(
       `SELECT n.* FROM notices n
        WHERE n.is_published = 1 AND n.show_popup = 1
@@ -58,12 +58,11 @@ app.get('/popup', requirePermission('notices', 'view'), async (c) => {
          AND NOT EXISTS (
            SELECT 1 FROM notice_dismissals d WHERE d.user_id = ? AND d.notice_id = n.id AND d.dismissed_until > ?
          )
-       ORDER BY n.starts_at DESC, n.created_at DESC
-       LIMIT 1`
+       ORDER BY n.starts_at DESC, n.created_at DESC`
     )
     .bind(now, now, user.id, now)
-    .first();
-  return c.json(n ? publicNotice(n) : null);
+    .all();
+  return c.json(results.map(publicNotice));
 });
 
 app.get('/:id', requirePermission('notices', 'view'), async (c) => {

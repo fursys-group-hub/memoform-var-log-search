@@ -61,7 +61,7 @@ export default function NoticeEditor({ initial, onSaved, onClose }) {
           <h2>{form.id ? '공지 수정' : '새 공지 작성'}</h2>
           {formError && <div className="error-text">{formError}</div>}
           <div className="field"><label htmlFor="nt-title">제목</label><input id="nt-title" value={form.title} onChange={(e) => setForm((f) => ({ ...f, title: e.target.value }))} /></div>
-          <div className="field"><label htmlFor="nt-summary">팝업 요약 (팝업에만 짧게 표시, 일반 텍스트)</label><input id="nt-summary" value={form.popup_summary} onChange={(e) => setForm((f) => ({ ...f, popup_summary: e.target.value }))} /></div>
+          <div className="field"><label htmlFor="nt-summary">팝업 요약 (팝업에만 짧게 표시, 일반 텍스트 - 줄바꿈 가능)</label><textarea id="nt-summary" rows={3} value={form.popup_summary} onChange={(e) => setForm((f) => ({ ...f, popup_summary: e.target.value }))} /></div>
           <div className="field">
             <label htmlFor="nt-body">상세 본문 (마크다운 지원 - 제목 #, 굵게 **글자**, 목록 -, 링크 [글자](주소), 표, 이미지 ![설명](https://...))</label>
             <textarea id="nt-body" rows={10} value={form.body} onChange={(e) => setForm((f) => ({ ...f, body: e.target.value }))} />
