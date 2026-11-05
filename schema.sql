@@ -583,3 +583,32 @@ CREATE TABLE IF NOT EXISTS admin_notifications (
   email_sent_at TEXT
 );
 CREATE INDEX IF NOT EXISTS idx_admin_notif_unread ON admin_notifications(read_at);
+
+-- 공지사항 - is_published는 최종관리자만 바꿀 수 있는 '게시/게시중지' 상태다(내용 수정과 분리).
+-- starts_at/ends_at(둘 다 선택)은 팝업 자동 표시 기간만 제한한다 - 기간이 끝나도 게시 상태면
+-- 공지 목록·상세는 계속 보인다(게시중지해야만 목록에서도 사라진다).
+CREATE TABLE IF NOT EXISTS notices (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  title TEXT NOT NULL,
+  popup_summary TEXT,
+  body TEXT NOT NULL,
+  show_popup INTEGER NOT NULL DEFAULT 0,
+  starts_at TEXT,
+  ends_at TEXT,
+  is_published INTEGER NOT NULL DEFAULT 0,
+  created_by INTEGER,
+  created_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ','now')),
+  updated_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ','now'))
+);
+CREATE INDEX IF NOT EXISTS idx_notices_published ON notices(is_published, starts_at, ends_at);
+
+-- 사용자별 '하루 동안 안 보기' - 서버에 저장해 같은 계정의 PC·모바일 모두에 공통 적용한다(기기별
+-- localStorage가 아님). 공지당 한 행만 두고(UNIQUE), 다시 누르면 dismissed_until만 갱신한다.
+CREATE TABLE IF NOT EXISTS notice_dismissals (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+  notice_id INTEGER NOT NULL REFERENCES notices(id) ON DELETE CASCADE,
+  dismissed_until TEXT NOT NULL,
+  UNIQUE(user_id, notice_id)
+);
+CREATE INDEX IF NOT EXISTS idx_notice_dismissals_user ON notice_dismissals(user_id);

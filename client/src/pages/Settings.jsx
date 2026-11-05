@@ -1952,7 +1952,7 @@ function UsersPanel() {
 const TARGET_TYPE_TO_PAGE_KEY = {
   recipe: 'recipes', production: 'production', quality_result: 'quality', defect: 'defects',
   material: 'materials', blend_download: 'blend_calc', blend_board: 'blend_board',
-  blend_correction: 'blend_correction', user: 'users',
+  blend_correction: 'blend_correction', user: 'users', notice: 'notices',
 };
 function targetTypeLabel(targetType) {
   if (targetType === 'business_hours_exception') return '시간외 사용 신청'; // 위임 가능한 페이지 권한이 아니라 page_key가 없음

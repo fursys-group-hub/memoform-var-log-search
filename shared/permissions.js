@@ -28,6 +28,7 @@ export const PAGE_KEYS = [
   // 권한을 그대로 재사용한다(같은 API를 그대로 쓰는 화면이라 별도 권한 키를 두지 않는다).
   { key: 'users', label: '사용자·권한 관리', hasPurge: true },
   { key: 'audit_log', label: '변경 기록', hasPurge: false },
+  { key: 'notices', label: '공지사항', hasPurge: false },
 ];
 
 export const PAGE_KEY_SET = new Set(PAGE_KEYS.map((p) => p.key));

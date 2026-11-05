@@ -48,6 +48,14 @@ export function kstLocalToUtcIso(dateStr, timeStr) {
   return new Date(utcMs).toISOString();
 }
 
+// kstLocalToUtcIso의 역변환 - 저장된 UTC ISO 값을 날짜·시각 입력칸(각각 'YYYY-MM-DD', 'HH:MM')에
+// 다시 채워 넣을 때 쓴다(공지사항 노출 시작·종료 시각 수정 화면 등). 비어 있으면 빈 문자열 둘을 돌려준다.
+export function utcIsoToKstParts(iso) {
+  if (!iso) return { date: '', time: '' };
+  const p = toKstParts(iso);
+  return { date: `${p.year}-${pad(p.month)}-${pad(p.day)}`, time: `${pad(p.hours)}:${pad(p.minutes)}` };
+}
+
 // 만료까지 남은 시간을 'N일 N시간 남음' 등으로 - 임시 권한 목록·내 권한 표시용.
 export function formatRemaining(expiresAtIso, now = new Date()) {
   const diffMs = new Date(expiresAtIso).getTime() - now.getTime();

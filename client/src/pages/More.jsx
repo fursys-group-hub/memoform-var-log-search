@@ -8,6 +8,7 @@ const DESCRIPTIONS = {
   '/search': '레시피/조건 유사 검색, 불량 이력 기록·검색',
   '/compare': '두 발포기록을 나란히 비교(원료·조건·품질·불량대응)',
   '/recipes': '배합 레시피 등록/관리',
+  '/notices': '운영 공지 확인/작성',
   '/settings': '원료·품질항목·검색 중요도',
 };
 const BOTTOM_PATHS = new Set(BOTTOM_NAV.map((b) => b.to));
