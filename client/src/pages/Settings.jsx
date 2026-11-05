@@ -26,7 +26,7 @@ const TABS = [
   { key: 'foam-size', label: '발포 사이즈·보정 설정', perm: 'settings.foam_size' },
   { key: 'board-mapping', label: '배합표 기본 위치', perm: 'settings.board_mapping' },
   { key: 'weather-location', label: '온습도 조회 장소', perm: 'settings.weather_location' },
-  { key: 'login-message', label: '로그인 화면 메시지', perm: null },
+  { key: 'login-message', label: '로그인 화면 메시지', perm: 'settings.login_message' },
   { key: 'reactivate', label: '재활성화 리스트', perm: 'recipes' },
 ];
 
@@ -41,10 +41,12 @@ function validatePositive(value, label) {
 export default function Settings() {
   const { can } = useAuth();
   const visibleTabs = TABS.filter((t) => !t.perm || can(t.perm, 'view'));
-  const [tab, setTab] = useState(() => visibleTabs[0]?.key || 'materials');
+  // 열람 가능한 탭이 하나도 없을 수 있으므로(예: 신규 계정) 'materials' 같은 고정값으로
+  // 떨어지면 안 된다 - 권한 검사 없이 원료 입력 폼이 그대로 렌더링되는 사고로 이어진다.
+  const [tab, setTab] = useState(() => visibleTabs[0]?.key || null);
 
   useEffect(() => {
-    if (!visibleTabs.some((t) => t.key === tab)) setTab(visibleTabs[0]?.key || 'materials');
+    if (!visibleTabs.some((t) => t.key === tab)) setTab(visibleTabs[0]?.key || null);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [visibleTabs.map((t) => t.key).join(',')]);
 
@@ -57,21 +59,30 @@ export default function Settings() {
       <p className="hint-text" style={{ background: '#fdeee3', padding: '8px 12px', borderRadius: 8 }}>
         관리자용 설정 화면입니다. 여기서 바꾼 값은 저장 즉시 모든 기록·검색 화면에 반영됩니다 — 현장 기록 작업과는 별도로 관리하세요. 계정·권한·변경 기록·보안 로그는 [권한] 화면으로 옮겼습니다.
       </p>
-      <div className="toolbar">
-        {visibleTabs.map((t) => (
-          <button key={t.key} className={tab === t.key ? 'btn-primary' : 'btn-ghost'} onClick={() => setTab(t.key)}>{t.label}</button>
-        ))}
-      </div>
-      {tab === 'materials' && <MaterialsPanel can={can} />}
-      {tab === 'quality' && <QualityItemsPanel can={can} />}
-      {tab === 'similarity' && <SimilarityPanel can={can} />}
-      {tab === 'defects' && <DefectTypesPanel can={can} />}
-      {tab === 'foam-size' && <FoamSizePanel can={can} />}
-      {tab === 'quality-specs' && <QualitySpecsPanel can={can} />}
-      {tab === 'board-mapping' && <RecipeBoardMappingPanel can={can} />}
-      {tab === 'weather-location' && <WeatherLocationPanel can={can} />}
-      {tab === 'login-message' && <LoginMessagePanel />}
-      {tab === 'reactivate' && <ReactivatePanel can={can} />}
+      {visibleTabs.length === 0 ? (
+        <div className="card" style={{ textAlign: 'center', padding: '40px 20px' }}>
+          <p style={{ fontSize: 16, fontWeight: 700, color: 'var(--danger)', marginBottom: 8 }}>열람 가능한 설정 항목이 없습니다.</p>
+          <p className="hint-text">최종관리자에게 권한을 신청하세요.</p>
+        </div>
+      ) : (
+        <>
+          <div className="toolbar">
+            {visibleTabs.map((t) => (
+              <button key={t.key} className={tab === t.key ? 'btn-primary' : 'btn-ghost'} onClick={() => setTab(t.key)}>{t.label}</button>
+            ))}
+          </div>
+          {tab === 'materials' && <MaterialsPanel can={can} />}
+          {tab === 'quality' && <QualityItemsPanel can={can} />}
+          {tab === 'similarity' && <SimilarityPanel can={can} />}
+          {tab === 'defects' && <DefectTypesPanel can={can} />}
+          {tab === 'foam-size' && <FoamSizePanel can={can} />}
+          {tab === 'quality-specs' && <QualitySpecsPanel can={can} />}
+          {tab === 'board-mapping' && <RecipeBoardMappingPanel can={can} />}
+          {tab === 'weather-location' && <WeatherLocationPanel can={can} />}
+          {tab === 'login-message' && <LoginMessagePanel can={can} />}
+          {tab === 'reactivate' && <ReactivatePanel can={can} />}
+        </>
+      )}
     </div>
   );
 }
@@ -1355,10 +1366,9 @@ function WeatherLocationPanel({ can }) {
 }
 
 // [로그인 화면 메시지] - 비인증 상태인 로그인 화면이 직접 조회하는 /auth/login-message(공개)와는
-// 별개로, 여기는 관리용 조회/저장(/settings/login-message, 권한 필요)을 쓴다.
-// 전용 권한 없이 로그인한 누구나 조회·수정할 수 있다(요청사항: "권한 필요없이 모두에게 공개") - can prop을
-// 받지 않는다.
-function LoginMessagePanel() {
+// 별개로, 여기는 관리용 조회/저장(/settings/login-message)을 쓴다. 다른 설정 탭과 동일하게
+// 'settings.login_message' 열람/수정 권한이 있어야 조회·저장할 수 있다.
+function LoginMessagePanel({ can }) {
   const [form, setForm] = useState({ message: '', enabled: false });
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
@@ -1394,13 +1404,13 @@ function LoginMessagePanel() {
       {error && <div className="error-text">{error}</div>}
       {saved && !error && <p className="hint-text" style={{ color: 'var(--ok)' }}>저장되었습니다.</p>}
       <label style={{ display: 'flex', alignItems: 'center', gap: 6, margin: '8px 0' }}>
-        <input type="checkbox" checked={form.enabled} onChange={(e) => setForm((f) => ({ ...f, enabled: e.target.checked }))} /> 로그인 화면에 표시
+        <input type="checkbox" disabled={!can('settings.login_message', 'edit')} checked={form.enabled} onChange={(e) => setForm((f) => ({ ...f, enabled: e.target.checked }))} /> 로그인 화면에 표시
       </label>
       <div className="field">
         <label>메시지</label>
-        <textarea rows={4} value={form.message} onChange={(e) => setForm((f) => ({ ...f, message: e.target.value }))} placeholder="예: 11/10(화) 02:00~03:00 정기 점검으로 접속이 일시 중단됩니다." />
+        <textarea rows={4} disabled={!can('settings.login_message', 'edit')} value={form.message} onChange={(e) => setForm((f) => ({ ...f, message: e.target.value }))} placeholder="예: 11/10(화) 02:00~03:00 정기 점검으로 접속이 일시 중단됩니다." />
       </div>
-      <button className="btn-primary" onClick={save} disabled={saving}>{saving ? '저장 중…' : '저장'}</button>
+      {can('settings.login_message', 'edit') && <button className="btn-primary" onClick={save} disabled={saving}>{saving ? '저장 중…' : '저장'}</button>}
     </div>
   );
 }
