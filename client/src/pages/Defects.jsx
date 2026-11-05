@@ -305,7 +305,7 @@ export function DefectsView() {
           </div>
           <div className="field"><label>조치/결과 검색</label><input value={filters.q} onChange={(e) => setFilters((f) => ({ ...f, q: e.target.value }))} /></div>
         </div>
-        <button className="btn-primary" onClick={search}>검색</button>
+        <button id="defects-search-btn" className="btn-primary" onClick={search}>검색</button>
         <button className="btn-ghost" style={{ marginLeft: 8 }} onClick={resetFilters}>조건 초기화</button>
         <PermissionButton pageKey="defects" action="create" className="btn-ghost" style={{ marginLeft: 8 }} onClick={openNew}>+ 새 기록</PermissionButton>
       </div>

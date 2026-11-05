@@ -1059,7 +1059,7 @@ export default function Production() {
         <input placeholder="제품구분" value={filters.product_type} onChange={(e) => setFilters((f) => ({ ...f, product_type: e.target.value }))} />
         <input placeholder="시편번호/LOT" value={filters.q} onChange={(e) => setFilters((f) => ({ ...f, q: e.target.value }))} />
         <span className="spacer" />
-        <PermissionButton pageKey="production" action="create" onClick={() => openNew()}>+ 생산기록 등록</PermissionButton>
+        <PermissionButton id="production-new-btn" pageKey="production" action="create" onClick={() => openNew()}>+ 생산기록 등록</PermissionButton>
       </div>
       <div className="chip-row">
         {[['', '전체'], ['today', '오늘'], ['7d', '최근 7일'], ['30d', '최근 30일']].map(([val, label]) => (
@@ -1165,13 +1165,13 @@ export default function Production() {
                 </p>
                 <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
                   <button type="button" className="btn-primary" onClick={confirmPlanAsActual} style={planWarnActive ? { border: '2px solid var(--danger)' } : undefined}>계획대로 투입 확인</button>
-                  <button type="button" className="btn-ghost" onClick={openRatioChange} style={planWarnActive ? { border: '2px solid var(--danger)' } : undefined}>액비 변경하기</button>
+                  <button id="production-ratio-btn" type="button" className="btn-ghost" onClick={openRatioChange} style={planWarnActive ? { border: '2px solid var(--danger)' } : undefined}>액비 변경하기</button>
                 </div>
               </div>
             )}
             {!editing.planPending && (
               <div style={{ marginBottom: 12 }}>
-                <button type="button" className="btn-ghost" onClick={openRatioChange}>액비 변경하기</button>
+                <button id="production-ratio-btn" type="button" className="btn-ghost" onClick={openRatioChange}>액비 변경하기</button>
               </div>
             )}
             <label>원료 선택 또는 직접입력 / 투입량(kg 고정, 0.0001kg 단위)</label>

@@ -552,7 +552,7 @@ export default function Recipes() {
       <div className="toolbar">
         <input placeholder="레시피명 검색" value={q} onChange={(e) => setQ(e.target.value)} />
         <span className="spacer" />
-        <PermissionButton pageKey="recipes" action="create" onClick={openNew}>+ 새 레시피</PermissionButton>
+        <PermissionButton id="recipes-new-btn" pageKey="recipes" action="create" onClick={openNew}>+ 새 레시피</PermissionButton>
       </div>
       <div className="card">
         {listLoading ? <p className="empty">불러오는 중…</p> : (

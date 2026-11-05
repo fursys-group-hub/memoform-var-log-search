@@ -413,3 +413,73 @@ tr:hover td { background: #fafaff; }
 .notice-body code { background: var(--surface-muted, #f5f5f5); padding: 1px 5px; border-radius: 4px; font-size: 13px; }
 .notice-body pre { background: var(--surface-muted, #f5f5f5); padding: 10px; border-radius: 6px; overflow-x: auto; }
 .notice-body pre code { background: none; padding: 0; }
+
+/* 사용법 안내 마스코트 - 업무 버튼·모바일 하단 메뉴를 가리지 않게 우측 하단 구석에 작게 둔다.
+   z-index(35)는 모달 배경(40)보다 낮게 잡아서, 모달이 열려 있으면 마스코트가 자연히 그 아래 가려진다. */
+.help-mascot-fab {
+  position: fixed; right: 20px; bottom: 24px; z-index: 35;
+  width: 58px; height: 58px; border-radius: 50%; border: none; cursor: pointer;
+  background: #fff; box-shadow: 0 4px 16px rgba(20, 20, 40, 0.2);
+  display: flex; align-items: center; justify-content: center; padding: 5px;
+  animation: help-bob 2.6s ease-in-out infinite;
+}
+.help-mascot-fab:hover { animation-play-state: paused; }
+.help-mascot-fab svg { width: 100%; height: 100%; }
+@keyframes help-bob {
+  0%, 100% { transform: translateY(0); }
+  50% { transform: translateY(-5px); }
+}
+
+.help-mascot-restore {
+  position: fixed; right: 0; bottom: 110px; z-index: 35;
+  width: 26px; height: 42px; border: none; border-radius: 10px 0 0 10px;
+  background: var(--primary); color: #fff; font-weight: 700; cursor: pointer;
+  box-shadow: 0 2px 10px rgba(20, 20, 40, 0.18);
+}
+
+.help-panel {
+  position: fixed; right: 16px; bottom: 90px; z-index: 42; width: 340px; max-width: calc(100vw - 32px);
+  max-height: 72vh; background: #fff; border-radius: var(--radius); box-shadow: 0 10px 32px rgba(20, 20, 40, 0.22);
+  display: flex; flex-direction: column; overflow: hidden;
+}
+.help-panel-header {
+  display: flex; justify-content: space-between; align-items: center; gap: 8px;
+  padding: 12px 14px; border-bottom: 1px solid var(--border); flex-shrink: 0;
+}
+.help-search-input {
+  margin: 10px 14px 4px; padding: 8px 10px; border: 1px solid var(--border); border-radius: 8px; flex-shrink: 0;
+}
+.help-topic-list { overflow-y: auto; padding: 4px 8px 10px; }
+.help-topic-item {
+  display: block; width: 100%; text-align: left; background: none; border: none;
+  padding: 10px 8px; border-radius: 8px; cursor: pointer; font-size: 13px; color: var(--text);
+}
+.help-topic-item:hover { background: #f1f0ff; }
+.help-answer { padding: 10px 14px 14px; overflow-y: auto; }
+.help-answer h3 { margin: 8px 0 6px; font-size: 14px; }
+.help-answer p { font-size: 13px; color: var(--text-muted); margin: 0 0 8px; }
+.help-answer ol { margin: 0 0 10px; padding-left: 18px; font-size: 13px; }
+.help-answer ol li { margin-bottom: 4px; }
+.help-answer-actions { display: flex; gap: 8px; margin-top: 6px; }
+.help-panel-footer { padding: 8px 14px; border-top: 1px solid var(--border); text-align: right; flex-shrink: 0; }
+
+@media (max-width: 860px) {
+  .help-mascot-fab { right: 12px; bottom: calc(76px + env(safe-area-inset-bottom, 0px)); width: 50px; height: 50px; }
+  .help-mascot-restore { bottom: calc(160px + env(safe-area-inset-bottom, 0px)); }
+  .help-panel {
+    left: 0; right: 0; bottom: 0; width: auto; max-width: none; max-height: 70vh;
+    border-radius: 16px 16px 0 0; padding-bottom: env(safe-area-inset-bottom, 0px);
+  }
+}
+
+/* [위치 보기]가 대상 요소를 스크롤한 뒤 잠깐 강조하는 효과 - 값을 바꾸지 않고 시선만 끈다. */
+@keyframes help-pulse {
+  0%, 100% { box-shadow: 0 0 0 0 rgba(124, 111, 240, 0.55); }
+  50% { box-shadow: 0 0 0 9px rgba(124, 111, 240, 0); }
+}
+.help-highlight {
+  animation: help-pulse 0.7s ease-out 3;
+  outline: 2px solid rgba(124, 111, 240, 0.85);
+  outline-offset: 2px;
+  border-radius: 10px;
+}

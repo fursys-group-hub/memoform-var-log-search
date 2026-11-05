@@ -388,7 +388,7 @@ export default function CompareRecords() {
         <p>두 발포기록(A·B)을 나란히 비교합니다. 조회만 하며 원본 기록은 바뀌지 않습니다.</p>
       </div>
 
-      <div className="grid grid-2">
+      <div className="grid grid-2" id="compare-picker">
         {['a', 'b'].map((slot) => {
           const summary = slot === 'a' ? aSummary : bSummary;
           const label = slot === 'a' ? 'A 기록' : 'B 기록';

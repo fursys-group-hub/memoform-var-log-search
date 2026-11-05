@@ -542,7 +542,7 @@ export default function BlendCorrection() {
             </p>
           </div>
 
-          <div className="card no-print">
+          <div className="card no-print" id="blend-correction-mode">
             <div style={{ display: 'flex', gap: 8 }}>
               <button type="button" className={`btn-ghost${mode === 'pre' ? ' active' : ''}`} onClick={() => setMode('pre')}>① 투입 전 배합량 계산</button>
               <button type="button" className={`btn-ghost${mode === 'misdose' ? ' active' : ''}`} onClick={() => setMode('misdose')}>② 오투입 보정(이미 투입함)</button>

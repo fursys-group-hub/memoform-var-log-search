@@ -24,6 +24,7 @@ import { SIDEBAR_NAV, BOTTOM_NAV } from './lib/nav.js';
 import { startCaptureWatch } from './lib/captureWatch.js';
 import Watermark from './components/Watermark.jsx';
 import NoticePopup from './components/NoticePopup.jsx';
+import HelpMascot from './components/HelpMascot.jsx';
 
 // 기존 /defects 주소(다른 화면의 "불량 대응 작성" 링크 등)로 들어와도 통합 화면(/search)의
 // 불량 대응 탭으로 보낸다. 쿼리스트링은 그대로 옮기고 tab=defects를 추가로 지정한다.
@@ -61,6 +62,7 @@ function Shell() {
     <div className="app-shell">
       <Watermark />
       <NoticePopup />
+      <HelpMascot />
       <aside className="sidebar">
         <div className="brand">
           <span className="brand-mark">FN</span>

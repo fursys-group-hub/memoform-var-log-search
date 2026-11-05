@@ -64,16 +64,17 @@ export function PermissionRequestModal({ pageKey, action, onClose }) {
 
 // 저장/등록 등 주요 동작 버튼을 대신한다 - 권한이 있으면 평소처럼 그 버튼을, 없으면 같은 자리에
 // '권한 신청하기'(또는 이미 대기 중이면 '신청됨') 버튼을 보여준다.
-export function PermissionButton({ pageKey, action, onClick, className = 'btn-primary', disabled, style, children }) {
+export function PermissionButton({ pageKey, action, onClick, className = 'btn-primary', disabled, style, id, children }) {
   const { can, hasPendingRequest } = useAuth();
   const [open, setOpen] = useState(false);
   if (can(pageKey, action)) {
-    return <button className={className} onClick={onClick} disabled={disabled} style={style}>{children}</button>;
+    return <button id={id} className={className} onClick={onClick} disabled={disabled} style={style}>{children}</button>;
   }
   const pending = hasPendingRequest(pageKey, action);
   return (
     <>
       <button
+        id={id}
         className="btn-ghost"
         onClick={(e) => { e.stopPropagation(); if (!pending) setOpen(true); }}
         disabled={pending}
