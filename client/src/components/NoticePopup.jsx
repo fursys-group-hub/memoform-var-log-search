@@ -28,7 +28,7 @@ export default function NoticePopup() {
 
   function openDetail() {
     setClosed(true);
-    navigate(`/notices?open=${notice.id}`);
+    navigate(`/notices/${notice.id}`);
   }
 
   return <NoticePopupView notice={notice} onDetail={openDetail} onDismiss={dismiss} onClose={() => setClosed(true)} />;

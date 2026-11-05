@@ -394,3 +394,22 @@ tr:hover td { background: #fafaff; }
   .page-header { margin-bottom: 8px; }
   .page-header p.hint-text { color: #000 !important; }
 }
+
+/* 공지 상세 본문(마크다운 렌더링 결과) - 넓은 표는 표 영역에서만 가로 스크롤되게 하고(페이지 전체가
+   밀리지 않도록), 이미지는 본문 너비를 넘지 않게 한다. display:block + overflow-x:auto를 표 자체에
+   주면 별도 감싸는 div 없이도 그 표만 가로 스크롤된다. */
+.notice-body { font-size: 14px; line-height: 1.7; word-break: break-word; }
+.notice-body h1, .notice-body h2, .notice-body h3 { margin: 18px 0 8px; line-height: 1.4; }
+.notice-body h1 { font-size: 22px; }
+.notice-body h2 { font-size: 19px; }
+.notice-body h3 { font-size: 16px; }
+.notice-body p { margin: 0 0 10px; }
+.notice-body ul, .notice-body ol { margin: 0 0 10px; padding-left: 22px; }
+.notice-body a { color: var(--primary-dark, #4f46e5); }
+.notice-body img { max-width: 100%; height: auto; border-radius: 6px; }
+.notice-body table { display: block; max-width: 100%; overflow-x: auto; border-collapse: collapse; margin: 0 0 10px; }
+.notice-body th, .notice-body td { border: 1px solid var(--border); padding: 6px 10px; white-space: nowrap; }
+.notice-body blockquote { margin: 0 0 10px; padding: 4px 12px; border-left: 3px solid var(--border); color: var(--text-muted); }
+.notice-body code { background: var(--surface-muted, #f5f5f5); padding: 1px 5px; border-radius: 4px; font-size: 13px; }
+.notice-body pre { background: var(--surface-muted, #f5f5f5); padding: 10px; border-radius: 6px; overflow-x: auto; }
+.notice-body pre code { background: none; padding: 0; }

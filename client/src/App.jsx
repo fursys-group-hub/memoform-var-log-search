@@ -14,6 +14,7 @@ import RecordDetail from './pages/RecordDetail.jsx';
 import CompareRecords from './pages/CompareRecords.jsx';
 import More from './pages/More.jsx';
 import Notices from './pages/Notices.jsx';
+import NoticeDetail from './pages/NoticeDetail.jsx';
 import ConfirmDialog from './components/ConfirmDialog.jsx';
 import { RequireView } from './components/PermissionGate.jsx';
 import { DirtyGuardProvider, useDirtyGuard } from './lib/dirtyGuard.jsx';
@@ -100,6 +101,7 @@ function Shell() {
           <Route path="/defects" element={<DefectsRedirect />} />
           <Route path="/settings" element={<Settings />} />
           <Route path="/notices" element={<RequireView pageKey="notices"><Notices /></RequireView>} />
+          <Route path="/notices/:id" element={<RequireView pageKey="notices"><NoticeDetail /></RequireView>} />
           <Route path="/record" element={<RecordHub />} />
           <Route path="/records/:id" element={<RequireView pageKey="production"><RecordDetail /></RequireView>} />
           <Route path="/compare" element={<RequireView pageKey="compare"><CompareRecords /></RequireView>} />
