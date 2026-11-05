@@ -10,6 +10,7 @@ const DESCRIPTIONS = {
   '/recipes': '배합 레시피 등록/관리',
   '/notices': '운영 공지 확인/작성',
   '/settings': '원료·품질항목·검색 중요도',
+  '/permissions': '계정·권한, 변경 기록, 보안 로그',
 };
 const BOTTOM_PATHS = new Set(BOTTOM_NAV.map((b) => b.to));
 const MENU_ITEMS = SIDEBAR_NAV.filter((item) => !BOTTOM_PATHS.has(item.to));

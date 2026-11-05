@@ -9,6 +9,7 @@ import Production from './pages/Production.jsx';
 import Quality from './pages/Quality.jsx';
 import SearchDefects from './pages/SearchDefects.jsx';
 import Settings from './pages/Settings.jsx';
+import Permissions from './pages/Permissions.jsx';
 import RecordHub from './pages/RecordHub.jsx';
 import RecordDetail from './pages/RecordDetail.jsx';
 import CompareRecords from './pages/CompareRecords.jsx';
@@ -100,6 +101,7 @@ function Shell() {
           <Route path="/search" element={<SearchDefects />} />
           <Route path="/defects" element={<DefectsRedirect />} />
           <Route path="/settings" element={<Settings />} />
+          <Route path="/permissions" element={<Permissions />} />
           <Route path="/notices" element={<RequireView pageKey="notices"><Notices /></RequireView>} />
           <Route path="/notices/:id" element={<RequireView pageKey="notices"><NoticeDetail /></RequireView>} />
           <Route path="/record" element={<RecordHub />} />
