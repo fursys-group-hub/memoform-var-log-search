@@ -26,7 +26,7 @@ const TABS = [
   { key: 'foam-size', label: '발포 사이즈·보정 설정', perm: 'settings.foam_size' },
   { key: 'board-mapping', label: '배합표 기본 위치', perm: 'settings.board_mapping' },
   { key: 'weather-location', label: '온습도 조회 장소', perm: 'settings.weather_location' },
-  { key: 'login-message', label: '로그인 화면 메시지', perm: 'settings.login_message' },
+  { key: 'login-message', label: '로그인 화면 메시지', perm: null },
   { key: 'reactivate', label: '재활성화 리스트', perm: 'recipes' },
 ];
 
@@ -70,7 +70,7 @@ export default function Settings() {
       {tab === 'quality-specs' && <QualitySpecsPanel can={can} />}
       {tab === 'board-mapping' && <RecipeBoardMappingPanel can={can} />}
       {tab === 'weather-location' && <WeatherLocationPanel can={can} />}
-      {tab === 'login-message' && <LoginMessagePanel can={can} />}
+      {tab === 'login-message' && <LoginMessagePanel />}
       {tab === 'reactivate' && <ReactivatePanel can={can} />}
     </div>
   );
@@ -1356,7 +1356,9 @@ function WeatherLocationPanel({ can }) {
 
 // [로그인 화면 메시지] - 비인증 상태인 로그인 화면이 직접 조회하는 /auth/login-message(공개)와는
 // 별개로, 여기는 관리용 조회/저장(/settings/login-message, 권한 필요)을 쓴다.
-function LoginMessagePanel({ can }) {
+// 전용 권한 없이 로그인한 누구나 조회·수정할 수 있다(요청사항: "권한 필요없이 모두에게 공개") - can prop을
+// 받지 않는다.
+function LoginMessagePanel() {
   const [form, setForm] = useState({ message: '', enabled: false });
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
@@ -1392,13 +1394,13 @@ function LoginMessagePanel({ can }) {
       {error && <div className="error-text">{error}</div>}
       {saved && !error && <p className="hint-text" style={{ color: 'var(--ok)' }}>저장되었습니다.</p>}
       <label style={{ display: 'flex', alignItems: 'center', gap: 6, margin: '8px 0' }}>
-        <input type="checkbox" disabled={!can('settings.login_message', 'edit')} checked={form.enabled} onChange={(e) => setForm((f) => ({ ...f, enabled: e.target.checked }))} /> 로그인 화면에 표시
+        <input type="checkbox" checked={form.enabled} onChange={(e) => setForm((f) => ({ ...f, enabled: e.target.checked }))} /> 로그인 화면에 표시
       </label>
       <div className="field">
         <label>메시지</label>
-        <textarea rows={4} disabled={!can('settings.login_message', 'edit')} value={form.message} onChange={(e) => setForm((f) => ({ ...f, message: e.target.value }))} placeholder="예: 11/10(화) 02:00~03:00 정기 점검으로 접속이 일시 중단됩니다." />
+        <textarea rows={4} value={form.message} onChange={(e) => setForm((f) => ({ ...f, message: e.target.value }))} placeholder="예: 11/10(화) 02:00~03:00 정기 점검으로 접속이 일시 중단됩니다." />
       </div>
-      {can('settings.login_message', 'edit') && <button className="btn-primary" onClick={save} disabled={saving}>{saving ? '저장 중…' : '저장'}</button>}
+      <button className="btn-primary" onClick={save} disabled={saving}>{saving ? '저장 중…' : '저장'}</button>
     </div>
   );
 }

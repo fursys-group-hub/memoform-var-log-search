@@ -372,14 +372,16 @@ app.delete('/weather-location', requirePermission('settings.weather_location', '
   return c.json({ ok: true });
 });
 
-// [로그인 화면 메시지] - 관리 화면 전용 조회(현재 값 그대로, 꺼져 있어도 메시지 내용을 보여줌).
-// 로그인 화면 자체가 보는 공개용 조회는 functions/api/routes/auth.js의 GET /login-message(인증 불필요)에 있다.
-app.get('/login-message', requirePermission('settings.login_message', 'view'), async (c) => {
+// [로그인 화면 메시지] - 요청사항: "권한 필요없이 모두에게 공개" - 전용 page_key를 두지 않고 로그인만
+// 되어 있으면(app.use('*', requireAuth())) 누구나 조회·수정할 수 있다. 관리 화면 전용 조회(현재 값
+// 그대로, 꺼져 있어도 메시지 내용을 보여줌). 로그인 화면 자체가 보는 공개용 조회는
+// functions/api/routes/auth.js의 GET /login-message(인증조차 불필요)에 따로 있다.
+app.get('/login-message', async (c) => {
   const row = await c.env.DB.prepare('SELECT * FROM login_message_settings WHERE id = 1').first();
   return c.json({ message: row?.message || '', enabled: !!row?.enabled });
 });
 
-app.put('/login-message', requirePermission('settings.login_message', 'edit'), async (c) => {
+app.put('/login-message', async (c) => {
   const db = c.env.DB;
   const { message, enabled } = await c.req.json().catch(() => ({}));
   const trimmed = String(message || '').trim();

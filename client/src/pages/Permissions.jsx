@@ -639,6 +639,7 @@ const TARGET_TYPE_TO_PAGE_KEY = {
 };
 function targetTypeLabel(targetType) {
   if (targetType === 'business_hours_exception') return '시간외 사용 신청'; // 위임 가능한 페이지 권한이 아니라 page_key가 없음
+  if (targetType === 'settings.login_message') return '설정 > 로그인 화면 메시지'; // 전용 권한 없이 공개된 설정이라 page_key가 없음
   return pageLabel(TARGET_TYPE_TO_PAGE_KEY[targetType] || targetType);
 }
 
