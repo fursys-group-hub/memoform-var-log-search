@@ -167,9 +167,13 @@ export default function HelpMascot() {
     );
   }
 
+  // 마스코트를 눌러 열 때도 손을 흔들어 반응한다(패널이 열리면 attention && !open 조건상
+  // 말풍선은 자동으로 숨겨지고 흔들기 애니메이션만 보인다). 닫을 때는 그대로 접는다.
   function onFabClick() {
-    dismissAttention();
-    setOpen((o) => !o);
+    const next = !open;
+    if (next) triggerAttention();
+    else dismissAttention();
+    setOpen(next);
   }
 
   return (
