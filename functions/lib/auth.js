@@ -188,7 +188,7 @@ export function requirePermission(pageKey, action) {
     // 근무시간 외 전용 문구로 먼저 막는다(최종관리자는 시간 제한이 없다) - hasPermission도 같은 검사를
     // 다시 하므로(직접 호출되는 보조 검사 경로까지 포함), 여기서 먼저 걸러도 결과는 항상 일치한다.
     if (!user.is_super_admin && !(await isWithinAllowedHours(c.env.DB, user.id))) {
-      return c.json({ error: '근무시간(08:30~17:30) 외에는 이용할 수 없습니다. [설정 > 시간외 사용 신청]에서 승인을 요청하세요.', reason: 'after_hours' }, 403);
+      return c.json({ error: '근무시간(08:30~17:30) 외에는 이용할 수 없습니다. [권한 > 시간외 사용 신청]에서 승인을 요청하세요.', reason: 'after_hours' }, 403);
     }
     if (!(await hasPermission(c.env.DB, user, pageKey, action))) return c.json({ error: '이 작업을 수행할 권한이 없습니다.' }, 403);
     await next();

@@ -12,7 +12,6 @@ export default function NoticePopup() {
   const navigate = useNavigate();
   const [notices, setNotices] = useState([]);
   const [index, setIndex] = useState(0);
-  const [closed, setClosed] = useState(false);
 
   useEffect(() => {
     if (!can('notices', 'view')) return;
@@ -20,24 +19,32 @@ export default function NoticePopup() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
-  if (closed || notices.length === 0) return null;
+  if (notices.length === 0) return null;
   const current = notices[Math.min(index, notices.length - 1)];
 
-  // 현재 공지만 '하루 동안 안 보기' 처리하고 목록에서 뺀다 - 같은 자리(index)에 다음 공지가 자연스럽게
-  // 온다. 더 남은 공지가 없으면 notices가 빈 배열이 되어 위 조건에서 팝업이 자동으로 닫힌다.
-  async function dismiss() {
-    const dismissedId = current.id;
-    try { await api.post(`/notices/${dismissedId}/dismiss`); } catch { /* 기록 실패해도 화면은 다음으로 넘어간다 */ }
+  // 현재 공지 하나만 목록에서 빼고 다음 공지로 넘어간다(같은 자리(index)에 다음 공지가 자연스럽게
+  // 온다) - '닫기'·'자세히 보기'·'하루 동안 안 보기' 모두 이 한 곳을 거쳐 현재 공지만 영향을 준다.
+  // 더 남은 공지가 없으면 notices가 빈 배열이 되어 위 조건에서 팝업이 자동으로 닫힌다.
+  function removeCurrent() {
+    const id = current.id;
     setNotices((list) => {
-      const next = list.filter((n) => n.id !== dismissedId);
+      const next = list.filter((n) => n.id !== id);
       setIndex((i) => Math.min(i, Math.max(0, next.length - 1)));
       return next;
     });
   }
 
+  // '하루 동안 안 보기'만 서버에 기록해 다음 로그인에도 유지된다 - '닫기'·'자세히 보기'는 이 세션(지금
+  // 띄운 팝업)에서만 사라지고 서버에는 남기지 않는다.
+  async function dismiss() {
+    const dismissedId = current.id;
+    try { await api.post(`/notices/${dismissedId}/dismiss`); } catch { /* 기록 실패해도 화면은 다음으로 넘어간다 */ }
+    removeCurrent();
+  }
+
   function openDetail() {
-    setClosed(true);
     navigate(`/notices/${current.id}`);
+    removeCurrent();
   }
 
   const position = notices.length > 1
@@ -45,6 +52,6 @@ export default function NoticePopup() {
     : null;
 
   return (
-    <NoticePopupView notice={current} onDetail={openDetail} onDismiss={dismiss} onClose={() => setClosed(true)} position={position} />
+    <NoticePopupView notice={current} onDetail={openDetail} onDismiss={dismiss} onClose={removeCurrent} position={position} />
   );
 }
