@@ -9,6 +9,14 @@ import { PAGE_KEYS } from '../../../shared/permissions.js';
 
 const app = new Hono();
 
+// 로그인 화면(비인증 상태)에서 보여줄 공개 메시지 - 인증이 필요 없다(로그인하기 전에 보여줘야 하므로).
+// 끄져 있거나 내용이 없으면 항상 message: null만 돌려준다(설정 화면 전용 조회는 settings.js에 따로 있음).
+app.get('/login-message', async (c) => {
+  const row = await c.env.DB.prepare('SELECT message, enabled FROM login_message_settings WHERE id = 1').first();
+  if (!row || !row.enabled || !row.message) return c.json({ message: null });
+  return c.json({ message: row.message });
+});
+
 function publicUser(u) {
   return {
     id: u.id, username: u.username, name: u.name, department: u.department, email: u.email || '',

@@ -24,6 +24,7 @@ export const PAGE_KEYS = [
   { key: 'settings.foam_size', label: '설정 > 사이즈·보정계수', hasPurge: false },
   { key: 'settings.board_mapping', label: '설정 > 배합표 매핑', hasPurge: false },
   { key: 'settings.weather_location', label: '설정 > 날씨 위치', hasPurge: false },
+  { key: 'settings.login_message', label: '설정 > 로그인 화면 메시지', hasPurge: false },
   // 설정 > 원료 기준 탭은 아래 'materials' 권한을, 설정 > 재활성화 리스트 탭은 'recipes'/'blend_calc' 열람
   // 권한을 그대로 재사용한다(같은 API를 그대로 쓰는 화면이라 별도 권한 키를 두지 않는다).
   { key: 'users', label: '사용자·권한 관리', hasPurge: true },

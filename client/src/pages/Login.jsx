@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { api } from '../api/client.js';
 import { useAuth } from '../lib/authContext.jsx';
@@ -10,6 +10,10 @@ export default function Login() {
   const [password, setPassword] = useState('');
   const [error, setError] = useState('');
   const [loading, setLoading] = useState(false);
+  const [loginMessage, setLoginMessage] = useState('');
+
+  // 로그인 전(비인증) 화면에서도 보여야 하므로 인증 없이 호출되는 공개 엔드포인트를 쓴다.
+  useEffect(() => { api.get('/auth/login-message').then((r) => setLoginMessage(r.message || '')).catch(() => {}); }, []);
 
   async function submit(e) {
     e.preventDefault();
@@ -31,7 +35,10 @@ export default function Login() {
   }
 
   return (
-    <div style={{ minHeight: '100vh', display: 'flex', alignItems: 'center', justifyContent: 'center', background: 'var(--bg)' }}>
+    <div style={{ minHeight: '100vh', display: 'flex', flexDirection: 'column', alignItems: 'center', justifyContent: 'center', background: 'var(--bg)', gap: 12 }}>
+      {loginMessage && (
+        <div className="card" style={{ width: 320, background: '#fdeee3', whiteSpace: 'pre-wrap', fontSize: 13 }}>{loginMessage}</div>
+      )}
       <form onSubmit={submit} className="card" style={{ width: 320 }}>
         <div className="page-header" style={{ marginBottom: 14 }}>
           <h1>FoamNote 로그인</h1>

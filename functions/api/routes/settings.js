@@ -372,4 +372,30 @@ app.delete('/weather-location', requirePermission('settings.weather_location', '
   return c.json({ ok: true });
 });
 
+// [로그인 화면 메시지] - 관리 화면 전용 조회(현재 값 그대로, 꺼져 있어도 메시지 내용을 보여줌).
+// 로그인 화면 자체가 보는 공개용 조회는 functions/api/routes/auth.js의 GET /login-message(인증 불필요)에 있다.
+app.get('/login-message', requirePermission('settings.login_message', 'view'), async (c) => {
+  const row = await c.env.DB.prepare('SELECT * FROM login_message_settings WHERE id = 1').first();
+  return c.json({ message: row?.message || '', enabled: !!row?.enabled });
+});
+
+app.put('/login-message', requirePermission('settings.login_message', 'edit'), async (c) => {
+  const db = c.env.DB;
+  const { message, enabled } = await c.req.json().catch(() => ({}));
+  const trimmed = String(message || '').trim();
+  await db.batch([
+    db
+      .prepare(
+        `INSERT INTO login_message_settings (id, message, enabled, updated_at) VALUES (1, ?, ?, strftime('%Y-%m-%dT%H:%M:%fZ','now'))
+         ON CONFLICT(id) DO UPDATE SET message=excluded.message, enabled=excluded.enabled, updated_at=excluded.updated_at`
+      )
+      .bind(trimmed || null, enabled ? 1 : 0),
+    logAudit(db, {
+      user: c.get('user'), targetType: 'settings.login_message', targetId: '1', actionType: 'update',
+      detail: enabled ? `로그인 메시지 사용: ${trimmed.slice(0, 50)}` : '로그인 메시지 미사용',
+    }),
+  ]);
+  return c.json({ ok: true });
+});
+
 export default app;

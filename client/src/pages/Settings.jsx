@@ -28,6 +28,7 @@ const TABS = [
   { key: 'foam-size', label: '발포 사이즈·보정 설정', perm: 'settings.foam_size' },
   { key: 'board-mapping', label: '배합표 기본 위치', perm: 'settings.board_mapping' },
   { key: 'weather-location', label: '온습도 조회 장소', perm: 'settings.weather_location' },
+  { key: 'login-message', label: '로그인 화면 메시지', perm: 'settings.login_message' },
   { key: 'reactivate', label: '재활성화 리스트', perm: 'recipes' },
   { key: 'users', label: '사용자·권한 관리', perm: 'users' },
   { key: 'audit_log', label: '변경 기록', perm: 'audit_log' },
@@ -89,6 +90,7 @@ export default function Settings() {
       {tab === 'quality-specs' && <QualitySpecsPanel can={can} />}
       {tab === 'board-mapping' && <RecipeBoardMappingPanel can={can} />}
       {tab === 'weather-location' && <WeatherLocationPanel can={can} />}
+      {tab === 'login-message' && <LoginMessagePanel can={can} />}
       {tab === 'reactivate' && <ReactivatePanel can={can} />}
       {tab === 'users' && <UsersPanel />}
       {tab === 'audit_log' && <AuditLogPanel />}
@@ -1427,6 +1429,55 @@ function WeatherLocationPanel({ can }) {
         {can('settings.weather_location', 'edit') && <button className="btn-primary" onClick={save} disabled={saving}>{saving ? '저장 중…' : '저장'}</button>}
         {configured && <PermissionButton pageKey="settings.weather_location" action="delete" className="btn-ghost" onClick={unset} disabled={saving}>미설정으로 되돌리기</PermissionButton>}
       </div>
+    </div>
+  );
+}
+
+// [로그인 화면 메시지] - 비인증 상태인 로그인 화면이 직접 조회하는 /auth/login-message(공개)와는
+// 별개로, 여기는 관리용 조회/저장(/settings/login-message, 권한 필요)을 쓴다.
+function LoginMessagePanel({ can }) {
+  const [form, setForm] = useState({ message: '', enabled: false });
+  const [loading, setLoading] = useState(true);
+  const [saving, setSaving] = useState(false);
+  const [error, setError] = useState('');
+  const [saved, setSaved] = useState(false);
+
+  function load() {
+    setLoading(true);
+    api.get('/settings/login-message').then(setForm).catch((e) => setError(e.message)).finally(() => setLoading(false));
+  }
+  useEffect(load, []);
+
+  async function save() {
+    setError('');
+    setSaved(false);
+    setSaving(true);
+    try {
+      await api.put('/settings/login-message', form);
+      setSaved(true);
+      load();
+    } catch (e) {
+      setError(e.message);
+    } finally {
+      setSaving(false);
+    }
+  }
+
+  if (loading) return <div className="card"><p className="empty">불러오는 중…</p></div>;
+
+  return (
+    <div className="card">
+      <p className="hint-text">로그인하기 전 화면에 안내 문구를 보여줍니다(점검 공지, 임시 안내 등). 로그인 여부와 무관하게 누구나 볼 수 있습니다.</p>
+      {error && <div className="error-text">{error}</div>}
+      {saved && !error && <p className="hint-text" style={{ color: 'var(--ok)' }}>저장되었습니다.</p>}
+      <label style={{ display: 'flex', alignItems: 'center', gap: 6, margin: '8px 0' }}>
+        <input type="checkbox" disabled={!can('settings.login_message', 'edit')} checked={form.enabled} onChange={(e) => setForm((f) => ({ ...f, enabled: e.target.checked }))} /> 로그인 화면에 표시
+      </label>
+      <div className="field">
+        <label>메시지</label>
+        <textarea rows={4} disabled={!can('settings.login_message', 'edit')} value={form.message} onChange={(e) => setForm((f) => ({ ...f, message: e.target.value }))} placeholder="예: 11/10(화) 02:00~03:00 정기 점검으로 접속이 일시 중단됩니다." />
+      </div>
+      {can('settings.login_message', 'edit') && <button className="btn-primary" onClick={save} disabled={saving}>{saving ? '저장 중…' : '저장'}</button>}
     </div>
   );
 }

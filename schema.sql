@@ -612,3 +612,12 @@ CREATE TABLE IF NOT EXISTS notice_dismissals (
   UNIQUE(user_id, notice_id)
 );
 CREATE INDEX IF NOT EXISTS idx_notice_dismissals_user ON notice_dismissals(user_id);
+
+-- 로그인 화면 메시지 - weather_location_settings와 같은 '단일 행' 설정 패턴(id는 항상 1).
+-- 로그인 전(비인증) 화면에서 보여줘야 하므로 조회(GET /api/auth/login-message)는 인증 없이 공개한다.
+CREATE TABLE IF NOT EXISTS login_message_settings (
+  id INTEGER PRIMARY KEY CHECK (id = 1),
+  message TEXT,
+  enabled INTEGER NOT NULL DEFAULT 0,
+  updated_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ','now'))
+);
