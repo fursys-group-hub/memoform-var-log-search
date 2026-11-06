@@ -2,6 +2,7 @@ import { useEffect, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { api } from '../api/client.js';
 import { useAuth } from '../lib/authContext.jsx';
+import mascotLoginImg from '../assets/mascot-login.png';
 
 export default function Login() {
   const navigate = useNavigate();
@@ -36,6 +37,9 @@ export default function Login() {
 
   return (
     <div style={{ minHeight: '100vh', display: 'flex', flexDirection: 'column', alignItems: 'center', justifyContent: 'center', background: 'var(--bg)', gap: 12 }}>
+      <div className="login-mascot-wrap" aria-hidden="true">
+        <img src={mascotLoginImg} alt="" className="login-mascot-img" />
+      </div>
       {loginMessage && (
         <div className="card" style={{ width: 320, background: '#fdeee3', whiteSpace: 'pre-wrap', fontSize: 13 }}>{loginMessage}</div>
       )}

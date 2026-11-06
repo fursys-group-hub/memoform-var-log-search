@@ -23,6 +23,30 @@ body {
 }
 
 :root { padding-top: env(safe-area-inset-top, 0px); padding-bottom: env(safe-area-inset-bottom, 0px); }
+
+/* 로그인 화면 마스코트 - 로그인 카드 위에서 은은하게 떠다니며 맞아주는 용도. 장식만 담당하므로
+   스크린리더에는 읽히지 않게 한다(aria-hidden, alt=""). */
+.login-mascot-wrap {
+  position: relative; width: 170px; height: 170px;
+  display: flex; align-items: center; justify-content: center; margin-bottom: -8px;
+}
+.login-mascot-wrap::before {
+  content: ''; position: absolute; inset: 6px; border-radius: 50%;
+  background: radial-gradient(circle, rgba(124, 111, 240, 0.2), rgba(124, 111, 240, 0) 70%);
+}
+.login-mascot-img {
+  position: relative; width: 140px; height: auto;
+  filter: drop-shadow(0 10px 18px rgba(99, 85, 224, 0.28));
+  animation: login-mascot-bob 3.2s ease-in-out infinite;
+}
+@keyframes login-mascot-bob {
+  0%, 100% { transform: translateY(0) rotate(-1.5deg); }
+  50% { transform: translateY(-8px) rotate(1.5deg); }
+}
+@media (max-width: 480px) {
+  .login-mascot-wrap { width: 130px; height: 130px; }
+  .login-mascot-img { width: 106px; }
+}
 .app-shell { display: flex; min-height: 100vh; }
 
 .bottom-nav { display: none; }
