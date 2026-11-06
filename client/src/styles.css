@@ -336,6 +336,30 @@ tr:hover td { background: #fafaff; }
 .blend-board-mini tbody td:nth-child(3) { background: #FCF4ED; }
 .blend-board-mini tbody td:nth-child(4) { background: #F2F8EF; }
 
+/* 블럭 배합 계산 모아보기 - 메인 배합표 연결 체크. 클릭해도 동작은 없고(이동·편집 없음), 호버·포커스로만
+   안내를 띄운다 - 모바일은 탭하면 버튼이 포커스되어 같은 방식으로 뜬다. */
+.board-link-check {
+  position: relative; display: inline-flex; align-items: center; justify-content: center;
+  width: 20px; height: 20px; border: none; background: none; padding: 0; margin: 0 auto;
+  color: var(--ok); font-weight: 800; font-size: 14px; cursor: default; border-radius: 4px;
+}
+.board-link-check:focus-visible { outline: 2px solid var(--primary, #7c6ff0); outline-offset: 2px; }
+.board-link-tip {
+  position: absolute; bottom: 130%; left: 50%; transform: translateX(-50%);
+  background: #1f1f2e; color: #fff; font-size: 11px; line-height: 1.5; font-weight: 500;
+  padding: 6px 10px; border-radius: 6px; white-space: nowrap; z-index: 20; text-align: left;
+  opacity: 0; visibility: hidden; transition: opacity 0.12s ease; box-shadow: 0 4px 12px rgba(20, 20, 40, 0.25);
+}
+.board-link-tip strong { display: block; font-weight: 700; margin-bottom: 2px; }
+.board-link-check:hover .board-link-tip,
+.board-link-check:focus .board-link-tip,
+.board-link-check:focus-visible .board-link-tip {
+  opacity: 1; visibility: visible;
+}
+@media (max-width: 860px) {
+  .board-link-tip { white-space: normal; max-width: 220px; left: auto; right: 0; transform: none; }
+}
+
 /* 모바일(기존 유지, 변경 없음) - 사이즈 글자 10px, 칸 패딩 최소화로 5×2 전체를 한 화면에 둔다.
    배합표 전용 기준폭이라 앱 공통 모바일 기준(860px)과 분리해 뒀다 - 실제 좁은 화면(폰)에서만 적용되고,
    PC 화면을 확대(브라우저 줌)했을 때는 아래 PC 블록 기준(601px)이 이 블록보다 먼저 적용된다. */

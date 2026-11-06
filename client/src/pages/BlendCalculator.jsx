@@ -33,6 +33,29 @@ const HC_SIZE_OPTIONS = [
   { key: 'KK', label: 'KK' },
 ];
 
+// '배합 계산 기록 모아보기'의 한 행이 지금 메인 배합표의 현재 등록(그 칸의 최신 배치)과 연결돼 있는지
+// 보여주는 체크 - 클릭해도 이동·편집 등 동작은 없다(상위 행 클릭으로 번지지 않게 막기만 한다). 마우스
+// 호버 또는 키보드 포커스로 안내를 띄우며, 모바일은 탭하면 버튼이 포커스를 받아 같은 방식으로 뜬다.
+function BoardLinkCheck({ locations }) {
+  if (!locations || locations.length === 0) return null;
+  return (
+    <button
+      type="button"
+      className="board-link-check"
+      onClick={(e) => { e.preventDefault(); e.stopPropagation(); }}
+      aria-label={`메인 배합표 등록 완료 · ${locations.map((l) => `${l.product_key}행 ${l.season}열`).join(', ')}`}
+    >
+      ✓
+      <span className="board-link-tip" role="tooltip">
+        <strong>메인 배합표 등록 완료</strong>
+        {locations.map((l) => (
+          <div key={`${l.product_key}-${l.season}`}>{l.product_key}행 · {l.season}열</div>
+        ))}
+      </span>
+    </button>
+  );
+}
+
 export default function BlendCalculator() {
   const { user, can } = useAuth();
   const navigate = useNavigate();
@@ -211,6 +234,25 @@ export default function BlendCalculator() {
   useEffect(() => {
     api.get('/production?limit=200').then(setProductions).catch(() => {});
   }, []);
+
+  // '모아보기' 목록의 메인 배합표 연결 체크용 - 10칸 전체의 현재 등록 상태를 가져온다. 권한이 없으면
+  // 조용히 건너뛴다(체크가 안 보일 뿐 목록 자체는 그대로 쓸 수 있어야 한다).
+  function loadBoardStatus() {
+    api.get('/blend-board').then((res) => setBoardSlots(res.slots || [])).catch(() => {});
+  }
+  useEffect(loadBoardStatus, []);
+
+  // calc_id(=이 모아보기 행의 id) -> 지금 그 calc를 가리키는 칸 목록. 교체(새 등록)로 다른 칸이 현재값이
+  // 되면 자연히 여기서도 사라진다(별도 상태값을 저장하지 않고 /blend-board 응답만으로 매번 다시 계산).
+  const boardStatusByCalcId = useMemo(() => {
+    const map = {};
+    for (const slot of boardSlots) {
+      const reg = slot.registration;
+      if (!reg) continue;
+      (map[reg.calc_id] ||= []).push({ product_key: slot.product_key, season: slot.season });
+    }
+    return map;
+  }, [boardSlots]);
   useEffect(() => {
     api.get('/settings/foam-sizes').then(setFoamSizes).catch(() => {});
     api.get('/settings/foam-correction').then(setCorrections).catch(() => {});
@@ -567,6 +609,7 @@ export default function BlendCalculator() {
         expected_current_id: current?.registration?.id ?? null,
       });
       setRegisterDone(true);
+      loadBoardStatus(); // 교체 직후 모아보기의 연결 체크를 바로 갱신한다(이전 칸의 계산은 체크가 사라짐).
     } catch (e) {
       setRegisterError(e.message); // 충돌(409) 포함 - 기존 메인 배합은 그대로 유지된다.
     } finally {
@@ -974,11 +1017,12 @@ export default function BlendCalculator() {
           <>
             <div className="desktop-table">
               <table>
-                <thead><tr><th>확정 일시</th><th>기준</th><th>제품</th><th>기준명</th><th>작업자</th><th>POL/MDI(kg)</th><th></th></tr></thead>
+                <thead><tr><th>확정 일시</th><th>메인 연결</th><th>기준</th><th>제품</th><th>기준명</th><th>작업자</th><th>POL/MDI(kg)</th><th></th></tr></thead>
                 <tbody>
                   {logRows.map((row) => (
                     <tr key={row.id}>
                       <td>{formatKstDisplay(row.downloaded_at)}</td>
+                      <td style={{ textAlign: 'center' }}><BoardLinkCheck locations={boardStatusByCalcId[row.id]} /></td>
                       <td>{row.ref_type === 'recipe' ? '레시피' : '시험발포'}</td>
                       <td>{row.product_type || '-'}</td>
                       <td>{row.base_name || '-'}</td>
@@ -1004,7 +1048,10 @@ export default function BlendCalculator() {
             <div className="mobile-cards">
               {logRows.map((row) => (
                 <div className="mobile-card" key={row.id}>
-                  <div style={{ fontWeight: 600, fontSize: 13 }}>{formatKstDisplay(row.downloaded_at)}</div>
+                  <div style={{ fontWeight: 600, fontSize: 13, display: 'flex', alignItems: 'center', gap: 6 }}>
+                    {formatKstDisplay(row.downloaded_at)}
+                    <BoardLinkCheck locations={boardStatusByCalcId[row.id]} />
+                  </div>
                   <div style={{ fontSize: 13, color: 'var(--text-muted)', margin: '2px 0 6px', wordBreak: 'break-word' }}>
                     {row.ref_type === 'recipe' ? '레시피' : '시험발포'} · {row.product_type || '-'} · {row.base_name || '-'} · 작업자 {row.worker || '-'}
                   </div>
