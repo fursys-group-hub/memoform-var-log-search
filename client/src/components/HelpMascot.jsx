@@ -8,10 +8,10 @@ import { getDefaultTopicsForPath, searchTopics } from '../lib/helpContent.js';
 import { queuePendingHighlight, scrollToAndHighlight, takePendingHighlight } from '../lib/helpHighlight.js';
 
 const HIDDEN_KEY = 'foamnote:help:hidden';
-const IDLE_MS = 20000; // 20초 이상 조작이 없으면 손을 흔든다
+const IDLE_MS = 20000; // 20초 이상 조작이 없으면 입을 뻐끔거린다
 const NAV_DWELL_MS = 4000; // 이 시간 안에 또 다른 페이지로 넘어가면 '그냥 훑어보기'로 센다
-const NAV_STREAK_TARGET = 5; // 의미 없는 이동이 5회 연속 쌓이면 손을 흔든다
-const ATTENTION_SHOW_MS = 6000; // 흔들기/말풍선 노출 시간(이후 저절로 접힘 - 계속 떠 있지 않음)
+const NAV_STREAK_TARGET = 5; // 의미 없는 이동이 5회 연속 쌓이면 입을 뻐끔거린다
+const ATTENTION_SHOW_MS = 6000; // 입 움직임/말풍선 노출 시간(이후 저절로 접힘 - 계속 떠 있지 않음)
 
 function loadHidden() {
   try {
@@ -35,7 +35,7 @@ export default function HelpMascot() {
   const [open, setOpen] = useState(false);
   const [query, setQuery] = useState('');
   const [topic, setTopic] = useState(null);
-  const [attention, setAttention] = useState(false); // 손 흔들기 + 말풍선 상태
+  const [attention, setAttention] = useState(false); // 입 뻐끔거리기 + 말풍선 상태
   const attentionHideTimerRef = useRef(null);
   const lastNavAtRef = useRef(Date.now());
   const navStreakRef = useRef(0);
@@ -78,7 +78,7 @@ export default function HelpMascot() {
     clearTimeout(attentionHideTimerRef.current);
   }
 
-  // 20초 이상 조작(마우스 이동·클릭·키 입력·스크롤·터치)이 없으면 손을 흔든다. 패널이 열려 있거나
+  // 20초 이상 조작(마우스 이동·클릭·키 입력·스크롤·터치)이 없으면 입을 뻐끔거린다. 패널이 열려 있거나
   // 마스코트 자체를 숨긴 상태에서는 재촉할 필요가 없으니 돌리지 않는다.
   useEffect(() => {
     if (hidden || open) return;
@@ -104,7 +104,7 @@ export default function HelpMascot() {
   }, [hidden, open, location.pathname]);
 
   // 페이지를 옮긴 간격이 짧게(NAV_DWELL_MS 안에) 5번 연속 이어지면 '그 사이 아무것도 안 하고 페이지만
-  // 넘기는 중'으로 보고 손을 흔든다. 한 페이지에 충분히 머물렀다면(간격이 길면) 스트릭을 끊는다.
+  // 넘기는 중'으로 보고 입을 뻐끔거린다. 한 페이지에 충분히 머물렀다면(간격이 길면) 스트릭을 끊는다.
   useEffect(() => {
     if (isFirstNavRef.current) {
       isFirstNavRef.current = false;
@@ -167,8 +167,8 @@ export default function HelpMascot() {
     );
   }
 
-  // 마스코트를 눌러 열 때도 손을 흔들어 반응한다(패널이 열리면 attention && !open 조건상
-  // 말풍선은 자동으로 숨겨지고 흔들기 애니메이션만 보인다). 닫을 때는 그대로 접는다.
+  // 마스코트를 눌러 열 때도 입을 뻐끔거려 반응한다(패널이 열리면 attention && !open 조건상
+  // 말풍선은 자동으로 숨겨지고 입 움직임만 보인다). 닫을 때는 그대로 접는다.
   function onFabClick() {
     const next = !open;
     if (next) triggerAttention();
@@ -259,7 +259,7 @@ function MascotSvg() {
       <ellipse cx="33" cy="108" rx="10" ry="7" fill="#F3DFAE" />
       <ellipse cx="67" cy="108" rx="10" ry="7" fill="#F3DFAE" />
       <ellipse cx="13" cy="76" rx="9" ry="11" fill="#F6E7C2" />
-      <ellipse id="mascot-arm" cx="88" cy="68" rx="9" ry="11" fill="#F6E7C2" transform="rotate(-20 88 68)" />
+      <ellipse cx="88" cy="68" rx="9" ry="11" fill="#F6E7C2" transform="rotate(-20 88 68)" />
       <rect x="14" y="40" width="72" height="66" rx="22" fill="#F8EACB" />
       <rect x="26" y="54" width="15" height="42" rx="6" fill="var(--primary, #7c6ff0)" />
       <rect x="59" y="54" width="15" height="42" rx="6" fill="var(--primary, #7c6ff0)" />
@@ -273,7 +273,8 @@ function MascotSvg() {
       <circle cx="62" cy="64" r="4" fill="#2b2320" />
       <circle cx="39.3" cy="62.6" r="1.1" fill="#fff" />
       <circle cx="63.3" cy="62.6" r="1.1" fill="#fff" />
-      <path d="M43 74 Q50 80 57 74" stroke="#5a4632" strokeWidth="2.6" fill="none" strokeLinecap="round" />
+      <path id="mascot-mouth-closed" d="M43 74 Q50 80 57 74" stroke="#5a4632" strokeWidth="2.6" fill="none" strokeLinecap="round" />
+      <ellipse id="mascot-mouth-open" cx="50" cy="76" rx="7" ry="5" fill="#3a2a20" opacity="0" />
     </svg>
   );
 }

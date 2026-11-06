@@ -456,19 +456,25 @@ tr:hover td { background: #fafaff; }
   50% { transform: translateY(-5px); }
 }
 
-/* 20초 조작 없음 / 의미 없는 페이지 이동 5회 연속 - 커지면서 손을 흔들어 눈에 띄게 한다. */
+/* 20초 조작 없음 / 의미 없는 페이지 이동 5회 연속 - 커지면서 입을 뻐끔거려(열고 닫기) 눈에 띄게 한다. */
 .help-mascot-fab.attention {
   animation: none;
   transform: scale(1.22);
   transition: transform 0.25s ease;
 }
-.help-mascot-fab.attention #mascot-arm {
-  animation: mascot-wave 0.45s ease-in-out 6;
-  transform-origin: 82px 58px;
+.help-mascot-fab.attention #mascot-mouth-open {
+  animation: mascot-mouth-open 0.45s ease-in-out 6;
 }
-@keyframes mascot-wave {
-  0%, 100% { transform: rotate(-10deg); }
-  50% { transform: rotate(32deg); }
+.help-mascot-fab.attention #mascot-mouth-closed {
+  animation: mascot-mouth-closed 0.45s ease-in-out 6;
+}
+@keyframes mascot-mouth-open {
+  0%, 100% { opacity: 0; }
+  50% { opacity: 1; }
+}
+@keyframes mascot-mouth-closed {
+  0%, 100% { opacity: 1; }
+  50% { opacity: 0; }
 }
 
 .help-mascot-bubble {
