@@ -217,6 +217,10 @@ tr:hover td { background: #fafaff; }
   .setting-cards { display: none; }
 }
 
+/* 권한 설정 표의 열람·기록·수정·삭제 열 머리글 - 열 전체 선택/해제 체크박스를 라벨 아래에 둔다. */
+.perm-select-all { display: flex; flex-direction: column; align-items: center; gap: 2px; cursor: pointer; font-weight: 600; }
+.perm-select-all input { margin: 0; cursor: pointer; }
+
 .modal-backdrop {
   position: fixed; inset: 0; background: rgba(20, 20, 40, 0.35);
   display: flex; align-items: flex-start; justify-content: center;

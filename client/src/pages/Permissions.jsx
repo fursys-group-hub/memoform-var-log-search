@@ -433,6 +433,22 @@ function UsersPanel() {
     });
   }
 
+  // 열람·기록·수정·삭제 열 머리글의 '전체 선택' - 그 열이 모든 페이지에서 이미 켜져 있으면 전체 해제,
+  // 아니면 전체 선택한다(최종 삭제는 민감한 권한이라 일괄 선택 대상에서 뺀다 - 개별 체크만 가능).
+  function toggleAllForAction(action) {
+    const allOn = PAGE_KEYS.every((p) => !!permDraft[p.key]?.[action]);
+    const next = !allOn;
+    setPermDraft((d) => {
+      const copy = { ...d };
+      for (const p of PAGE_KEYS) {
+        const row = { ...copy[p.key], [action]: next };
+        if (next && action !== 'view') row.view = true; // 하위 권한에는 열람 필요
+        copy[p.key] = row;
+      }
+      return copy;
+    });
+  }
+
   async function savePermissions() {
     setPermSaving(true);
     setPermError('');
@@ -610,7 +626,24 @@ function UsersPanel() {
                 {newAccount && <p className="hint-text" style={{ marginTop: -4 }}>'{newAccount.username}' 계정이 생성되었습니다. 지금 권한을 설정하거나, 나중에 [권한] 목록에서 설정할 수 있습니다.</p>}
                 <div className="desktop-only-table">
                   <table>
-                    <thead><tr><th>페이지</th><th>열람</th><th>기록</th><th>수정</th><th>삭제</th><th>최종 삭제</th></tr></thead>
+                    <thead>
+                      <tr>
+                        <th>페이지</th>
+                        {['view', 'create', 'edit', 'delete'].map((action) => (
+                          <th key={action}>
+                            <label className="perm-select-all" title="이 열 전체 선택/해제">
+                              <span>{ACTION_LABELS[action]}</span>
+                              <input
+                                type="checkbox"
+                                checked={PAGE_KEYS.every((p) => !!permDraft[p.key]?.[action])}
+                                onChange={() => toggleAllForAction(action)}
+                              />
+                            </label>
+                          </th>
+                        ))}
+                        <th>최종 삭제</th>
+                      </tr>
+                    </thead>
                     <tbody>
                       {PAGE_KEYS.map((p) => (
                         <tr key={p.key}>
@@ -624,7 +657,7 @@ function UsersPanel() {
                     </tbody>
                   </table>
                 </div>
-                <p className="hint-text">기록·수정·삭제·최종 삭제 중 하나라도 켜면 열람이 자동으로 함께 켜집니다.</p>
+                <p className="hint-text">기록·수정·삭제·최종 삭제 중 하나라도 켜면 열람이 자동으로 함께 켜집니다. 열람·기록·수정·삭제 열 머리글의 체크박스로 그 권한을 모든 페이지에 한 번에 선택/해제할 수 있습니다(최종 삭제는 개별 선택만 가능).</p>
                 <div className="modal-actions">
                   <button className="btn-ghost" onClick={closePermModal} disabled={permSaving}>{newAccount ? '나중에 설정' : '취소'}</button>
                   <button className="btn-primary" onClick={savePermissions} disabled={permSaving}>{permSaving ? '저장 중…' : '저장'}</button>
