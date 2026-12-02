@@ -22,6 +22,10 @@ Supabase 안내에 따라 이 DB 사용자의 연결은 앱·DB Studio 등을 �
 앱은 요청 하나당 연결 1개만 쓰고 응답 후 닫으며, 연결 수 초과 오류가 나면 잠시 기다렸다 다시 시도합니다.
 포트는 5432(세션 모드)만 씁니다(6543 트랜잭션 모드는 이 계정에서 접속되지 않음).
 
+**접속 허용 IP**: Supabase 풀러에 허용 IP 목록이 걸려 있어, 목록에 없는 곳에서 접속하면
+`(EADDRNOTALLOWED) address not in tenant allow_list` 로 거부됩니다. 회사 IP에서는 되지만 Cloudflare Workers의
+나가는 IP(고정되지 않은 Cloudflare 대역, 예: 104.28.x.x)는 막혀 있어 **운영 배포 전에 이 문제가 풀려야 합니다**.
+
 ## DB TLS (functions/lib/pgTlsSocket.js)
 Supabase DB 인증서는 Supabase 자체 인증기관(Supabase Root 2021 CA)이 발급해서, 공인 인증기관만 믿는
 Cloudflare Workers 내장 TLS로는 연결되지 않습니다(사용자 CA를 지정할 방법도 없음). 그래서 암호화 없는 TCP 위에서
@@ -40,7 +44,14 @@ npm run db:schema                  # 전용 스키마에 테이블 생성 (이�
 
 ## D1 → Supabase 데이터 이전
 ```bash
-npx wrangler d1 export foamnote-db --remote --output=<저장소 밖 경로>/d1.sql
+# wrangler.toml에 D1 바인딩이 없으므로, 아래 내용의 임시 설정 파일(저장소 밖)을 --config 로 준다:
+#   name = "foamnote-d1-export"
+#   compatibility_date = "2026-01-01"
+#   [[d1_databases]]
+#   binding = "DB"
+#   database_name = "foamnote-db"
+#   database_id = "983b6024-b11e-493a-a222-dbfd7946976b"
+npx wrangler d1 export DB --remote --config <임시 설정 파일> --output=<저장소 밖 경로>/d1.sql
 npm run db:import-d1 -- <저장소 밖 경로>/d1.sql --replace   # 대상 테이블을 비우고 한 트랜잭션으로 복사
 ```
 덤프에는 실제 배합 데이터가 들어 있으므로 저장소 밖에 두고, 이전 후 지웁니다.
