@@ -4,7 +4,10 @@ FROM node:22-alpine AS build
 WORKDIR /app
 COPY package.json package-lock.json ./
 COPY client/package.json client/
-RUN npm ci
+# 사내 서버는 빌드에도 NODE_ENV=production 을 넣는다 → 그대로면 vite(devDependencies)가 설치되지 않아
+# 빌드가 실패한다. 이 단계에서만 개발 의존성까지 설치한다(최종 이미지에는 들어가지 않음).
+ENV NODE_ENV=development
+RUN npm ci --include=dev
 COPY . .
 RUN npm run build
 
