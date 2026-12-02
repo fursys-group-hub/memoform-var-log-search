@@ -112,7 +112,7 @@ app.put('/:id', requirePermission('notices', 'edit'), async (c) => {
     db
       .prepare(
         `UPDATE notices SET title=?, popup_summary=?, body=?, show_popup=?, starts_at=?, ends_at=?,
-          updated_at=strftime('%Y-%m-%dT%H:%M:%fZ','now') WHERE id=?`
+          updated_at=now_iso() WHERE id=?`
       )
       .bind(title.trim(), popup_summary ? String(popup_summary).trim() : null, body, show_popup ? 1 : 0, starts_at || null, ends_at || null, id),
     logAudit(db, {
@@ -146,7 +146,7 @@ app.put('/:id/publish', async (c) => {
   const existing = await db.prepare('SELECT title, is_published FROM notices WHERE id = ?').bind(id).first();
   if (!existing) return c.json({ error: 'not_found' }, 404);
   await db.batch([
-    db.prepare("UPDATE notices SET is_published=1, updated_at=strftime('%Y-%m-%dT%H:%M:%fZ','now') WHERE id=?").bind(id),
+    db.prepare("UPDATE notices SET is_published=1, updated_at=now_iso() WHERE id=?").bind(id),
     logAudit(db, {
       user: actor, targetType: 'notice', targetId: id, actionType: 'update',
       before: { is_published: !!existing.is_published }, after: { is_published: true }, detail: `공지 게시 (${existing.title})`,
@@ -164,7 +164,7 @@ app.put('/:id/unpublish', async (c) => {
   const existing = await db.prepare('SELECT title, is_published FROM notices WHERE id = ?').bind(id).first();
   if (!existing) return c.json({ error: 'not_found' }, 404);
   await db.batch([
-    db.prepare("UPDATE notices SET is_published=0, updated_at=strftime('%Y-%m-%dT%H:%M:%fZ','now') WHERE id=?").bind(id),
+    db.prepare("UPDATE notices SET is_published=0, updated_at=now_iso() WHERE id=?").bind(id),
     logAudit(db, {
       user: actor, targetType: 'notice', targetId: id, actionType: 'update',
       before: { is_published: !!existing.is_published }, after: { is_published: false }, detail: `공지 게시중지 (${existing.title})`,

@@ -85,7 +85,10 @@ export async function lookupWeather(db, latitude, longitude, targetUtc) {
   const result = await callOpenMeteo(latitude, longitude, targetUtc).catch(() => ({ error: '날씨 조회 중 오류가 발생했습니다.' }));
   if (result.error) return result;
   await db.prepare(
-    'INSERT OR REPLACE INTO weather_cache (cache_key, provider, data_kind, observed_at, temperature_c, humidity_pct) VALUES (?, ?, ?, ?, ?, ?)'
+    `INSERT INTO weather_cache (cache_key, provider, data_kind, observed_at, temperature_c, humidity_pct) VALUES (?, ?, ?, ?, ?, ?)
+     ON CONFLICT (cache_key) DO UPDATE SET provider = excluded.provider, data_kind = excluded.data_kind,
+       observed_at = excluded.observed_at, temperature_c = excluded.temperature_c, humidity_pct = excluded.humidity_pct,
+       fetched_at = now_iso()`
   ).bind(cacheKey, result.provider, result.data_kind, result.observed_at, result.temperature_c, result.humidity_pct).run();
   return result;
 }

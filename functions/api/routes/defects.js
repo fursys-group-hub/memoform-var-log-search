@@ -113,7 +113,7 @@ app.get('/:id', requirePermission('defects', 'view'), async (c) => {
       .first();
     if (production && canViewProduction) {
       const { results: variables } = await db
-        .prepare('SELECT variable_key, value_number, value_text FROM production_variables WHERE production_id = ?')
+        .prepare('SELECT variable_key, value_number, value_text FROM production_variables WHERE production_id = ? ORDER BY variable_key')
         .bind(record.production_id)
         .all();
       production.variables = variables;
@@ -217,7 +217,7 @@ app.put('/:id', requirePermission('defects', 'edit'), async (c) => {
       .prepare(
         `UPDATE defect_responses SET occurred_at=?, product_type=?, production_id=?, defect_type_id=?, after_production_id=?, description=?,
           condition_note=?, cause=?, action_taken=?, result_after=?, status=?, author=?, note=?,
-          updated_at=strftime('%Y-%m-%dT%H:%M:%fZ','now') WHERE id=?`
+          updated_at=now_iso() WHERE id=?`
       )
       .bind(occurred_at, product_type, production_id, defect_type_id, after_production_id, description, condition_note, cause, action_taken, result_after, status, author, note, id),
     db.prepare('DELETE FROM defect_variable_changes WHERE defect_id = ?').bind(id),

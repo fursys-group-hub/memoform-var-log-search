@@ -70,7 +70,7 @@ app.get('/:id', requirePermission('production', 'view'), async (c) => {
     .first();
   if (!record) return c.json({ error: 'not_found' }, 404);
   const { results: variables } = await db
-    .prepare('SELECT variable_key, value_number, value_text FROM production_variables WHERE production_id = ?')
+    .prepare('SELECT variable_key, value_number, value_text FROM production_variables WHERE production_id = ? ORDER BY variable_key')
     .bind(id)
     .all();
   const materials = await loadMaterials(db, id);
@@ -145,8 +145,9 @@ async function assignSpecimenNo(db, productionDate) {
   const existingCounter = await db.prepare('SELECT 1 FROM specimen_no_counters WHERE production_date = ?').bind(productionDate).first();
   if (!existingCounter) {
     const maxExisting = await db
-      .prepare(`SELECT MAX(CAST(SUBSTR(specimen_no, LENGTH(?) + 2) AS INTEGER)) AS n FROM production_records WHERE specimen_no LIKE ?`)
-      .bind(yymmdd, `${yymmdd}_%`)
+      // 순번이 숫자인 번호만 본다(Postgres는 숫자가 아닌 문자열을 INTEGER로 바꾸면 오류가 난다).
+      .prepare(`SELECT MAX(CAST(SUBSTR(specimen_no, ${yymmdd.length + 2}) AS INTEGER)) AS n FROM production_records WHERE specimen_no ~ ?`)
+      .bind(`^${yymmdd}_[0-9]+$`)
       .first();
     const startSeq = (maxExisting?.n || 0) + 1;
     await db
@@ -157,7 +158,7 @@ async function assignSpecimenNo(db, productionDate) {
   const row = await db
     .prepare(
       `INSERT INTO specimen_no_counters (production_date, next_seq) VALUES (?, 2)
-       ON CONFLICT(production_date) DO UPDATE SET next_seq = next_seq + 1
+       ON CONFLICT(production_date) DO UPDATE SET next_seq = specimen_no_counters.next_seq + 1
        RETURNING next_seq - 1 AS assigned`
     )
     .bind(productionDate)
@@ -247,7 +248,7 @@ app.put('/:id', requirePermission('production', 'edit'), async (c) => {
   const baselineSnapshotJson = hasBaselineField
     ? (body.baseline_snapshot ? JSON.stringify(body.baseline_snapshot) : null)
     : existing.baseline_snapshot_json;
-  const existingVariables = await db.prepare('SELECT variable_key, value_number, value_text FROM production_variables WHERE production_id = ?').bind(id).all();
+  const existingVariables = await db.prepare('SELECT variable_key, value_number, value_text FROM production_variables WHERE production_id = ? ORDER BY variable_key').bind(id).all();
   const existingMaterials = await loadMaterials(db, id);
 
   // sub_overrides가 없으면(구버전 클라이언트) 기존 생산기록별 하위 항목 수정값은 건드리지 않는다.
@@ -279,7 +280,7 @@ app.put('/:id', requirePermission('production', 'edit'), async (c) => {
         `UPDATE production_records SET production_date=?, product_type=?, recipe_id=?, recipe_name_snapshot=?,
           size=?, lot=?, specimen_no=?, baseline_confirmed=?, worker=?, note=?, baseline_snapshot_json=?,
           production_time=?, outdoor_temp_c=?, outdoor_humidity_pct=?, outdoor_temp_source=?, outdoor_humidity_source=?, weather_meta_json=?,
-          updated_at=strftime('%Y-%m-%dT%H:%M:%fZ','now') WHERE id=?`
+          updated_at=now_iso() WHERE id=?`
       )
       .bind(
         production_date, product_type, recipe_id, recipeNameSnapshot, size, lot, specimen_no, baseline_confirmed == null ? null : (baseline_confirmed ? 1 : 0), worker, note, baselineSnapshotJson,

@@ -1,5 +1,5 @@
 import { Hono } from 'hono';
-import { handle } from 'hono/cloudflare-pages';
+import { createDb } from '../lib/pgdb.js';
 import recipesRoutes from './routes/recipes.js';
 import materialsRoutes from './routes/materials.js';
 import productionRoutes from './routes/production.js';
@@ -43,4 +43,16 @@ app.route('/business-hours-requests', businessHoursRequestsRoutes);
 app.route('/security', securityRoutes);
 app.route('/notices', noticesRoutes);
 
-export const onRequest = handle(app);
+// 요청마다 Supabase(Postgres) 연결을 하나 만들어 env.DB 로 넘기고, 응답 후 닫는다.
+// (연결은 첫 쿼리 때 열리므로 DB를 안 쓰는 요청은 연결을 잡지 않는다.)
+export const onRequest = async (ctx) => {
+  const db = createDb(ctx.env.DATABASE_URL);
+  try {
+    return await app.fetch(ctx.request, { ...ctx.env, DB: db, eventContext: ctx }, {
+      waitUntil: ctx.waitUntil.bind(ctx),
+      passThroughOnException: ctx.passThroughOnException?.bind(ctx) ?? (() => {}),
+    });
+  } finally {
+    ctx.waitUntil(db.close());
+  }
+};

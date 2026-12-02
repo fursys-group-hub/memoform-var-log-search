@@ -1,8 +1,9 @@
 name = "foamnote-app"
 compatibility_date = "2026-01-01"
+compatibility_flags = ["nodejs_compat"]
 pages_build_output_dir = "client/dist"
 
-[[d1_databases]]
-binding = "DB"
-database_name = "foamnote-db"
-database_id = "983b6024-b11e-493a-a222-dbfd7946976b"
+# DB는 Supabase(PostgreSQL) 전용 스키마를 쓴다. 접속 문자열은 비밀값 DATABASE_URL 로 넣는다.
+#  - 로컬: .dev.vars 에 DATABASE_URL=postgresql://...
+#  - 운영: npx wrangler pages secret put DATABASE_URL --project-name foamnote-app
+# 이전에 쓰던 D1(foamnote-db, 983b6024-b11e-493a-a222-dbfd7946976b)은 지우지 않고 남겨 둔다.

@@ -144,7 +144,7 @@ app.post('/quality-specs', requirePermission('settings.quality_specs', 'edit'), 
   const existing = await db.prepare('SELECT * FROM quality_product_specs WHERE product_type = ? AND item_key = ?').bind(product_type, item_key).first();
   if (existing) {
     await db.batch([
-      db.prepare("UPDATE quality_product_specs SET min_value=?, max_value=?, updated_at=(strftime('%Y-%m-%dT%H:%M:%fZ','now')) WHERE id=?").bind(min_value, max_value, existing.id),
+      db.prepare("UPDATE quality_product_specs SET min_value=?, max_value=?, updated_at=now_iso() WHERE id=?").bind(min_value, max_value, existing.id),
       logAudit(db, { user: actor, targetType: 'settings.quality_specs', targetId: existing.id, actionType: 'update', before: { min_value: existing.min_value, max_value: existing.max_value }, after: { min_value, max_value } }),
     ]);
     return c.json({ id: existing.id, ok: true });
@@ -253,7 +253,7 @@ app.post('/foam-correction', requirePermission('settings.foam_size', 'edit'), as
   const existing = await db.prepare('SELECT * FROM foam_size_corrections WHERE product_type = ? AND size = ?').bind(product_type, size).first();
   if (existing) {
     await db.batch([
-      db.prepare("UPDATE foam_size_corrections SET factor=?, measured_at=?, note=?, updated_at=(strftime('%Y-%m-%dT%H:%M:%fZ','now')) WHERE id=?").bind(Number(factor), measured_at, note, existing.id),
+      db.prepare("UPDATE foam_size_corrections SET factor=?, measured_at=?, note=?, updated_at=now_iso() WHERE id=?").bind(Number(factor), measured_at, note, existing.id),
       logAudit(db, { user: actor, targetType: 'settings.foam_size', targetId: existing.id, actionType: 'update', before: { factor: existing.factor }, after: { factor: Number(factor) } }),
     ]);
     return c.json({ id: existing.id, ok: true });
@@ -352,7 +352,7 @@ app.put('/weather-location', requirePermission('settings.weather_location', 'edi
   await db.batch([
     db.prepare(
       `INSERT INTO weather_location_settings (id, name, input_type, plus_code, latitude, longitude, timezone, updated_at)
-       VALUES (1, ?, ?, ?, ?, ?, ?, strftime('%Y-%m-%dT%H:%M:%fZ','now'))
+       VALUES (1, ?, ?, ?, ?, ?, ?, now_iso())
        ON CONFLICT(id) DO UPDATE SET name=excluded.name, input_type=excluded.input_type, plus_code=excluded.plus_code,
          latitude=excluded.latitude, longitude=excluded.longitude, timezone=excluded.timezone, updated_at=excluded.updated_at`
     ).bind(name, inputType, plusCode, latitude, longitude, timezone),
@@ -388,7 +388,7 @@ app.put('/login-message', requirePermission('settings.login_message', 'edit'), a
   await db.batch([
     db
       .prepare(
-        `INSERT INTO login_message_settings (id, message, enabled, updated_at) VALUES (1, ?, ?, strftime('%Y-%m-%dT%H:%M:%fZ','now'))
+        `INSERT INTO login_message_settings (id, message, enabled, updated_at) VALUES (1, ?, ?, now_iso())
          ON CONFLICT(id) DO UPDATE SET message=excluded.message, enabled=excluded.enabled, updated_at=excluded.updated_at`
       )
       .bind(trimmed || null, enabled ? 1 : 0),

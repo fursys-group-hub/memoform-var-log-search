@@ -84,7 +84,7 @@ app.put('/notifications/:id/read', async (c) => {
   const denied = requireSuperAdmin(c);
   if (denied) return denied;
   await c.env.DB
-    .prepare("UPDATE admin_notifications SET read_at = strftime('%Y-%m-%dT%H:%M:%fZ','now') WHERE id = ? AND read_at IS NULL")
+    .prepare("UPDATE admin_notifications SET read_at = now_iso() WHERE id = ? AND read_at IS NULL")
     .bind(c.req.param('id'))
     .run();
   return c.json({ ok: true });

@@ -73,7 +73,7 @@ async function notifyAdminsOfLockout(db, env, lockedUser) {
   const sent = await sendAdminEmail(env, { to, subject: title, text: body });
   if (sent) {
     await db
-      .prepare("UPDATE admin_notifications SET email_sent_at = strftime('%Y-%m-%dT%H:%M:%fZ','now') WHERE id = ?")
+      .prepare("UPDATE admin_notifications SET email_sent_at = now_iso() WHERE id = ?")
       .bind(notif.meta.last_row_id)
       .run();
   }
@@ -168,7 +168,7 @@ app.put('/me/password', requireAuth(), async (c) => {
   if (!(await verifyPassword(current_password || '', row.password_hash))) return c.json({ error: '현재 비밀번호가 올바르지 않습니다.' }, 401);
   const hash = await hashPassword(new_password);
   await db.batch([
-    db.prepare("UPDATE users SET password_hash = ?, must_change_password = 0, updated_at = strftime('%Y-%m-%dT%H:%M:%fZ','now') WHERE id = ?").bind(hash, user.id),
+    db.prepare("UPDATE users SET password_hash = ?, must_change_password = 0, updated_at = now_iso() WHERE id = ?").bind(hash, user.id),
     logAudit(db, { user, targetType: 'user', targetId: user.id, actionType: 'password_change', detail: '본인 비밀번호 변경' }),
   ]);
   return c.json({ ok: true });
@@ -191,7 +191,7 @@ app.put('/me/first-login', requireAuth(), async (c) => {
     db
       .prepare(
         `UPDATE users SET password_hash = ?, name = COALESCE(NULLIF(?, ''), name), department = COALESCE(NULLIF(?, ''), department),
-          email = COALESCE(NULLIF(?, ''), email), must_change_password = 0, updated_at = strftime('%Y-%m-%dT%H:%M:%fZ','now') WHERE id = ?`
+          email = COALESCE(NULLIF(?, ''), email), must_change_password = 0, updated_at = now_iso() WHERE id = ?`
       )
       .bind(hash, String(name || '').trim(), String(department || '').trim(), trimmedEmail, user.id),
     logAudit(db, { user, targetType: 'user', targetId: user.id, actionType: 'password_change', detail: '최초 로그인 - 비밀번호/프로필 설정' }),
@@ -206,7 +206,7 @@ app.put('/me/email', requireAuth(), async (c) => {
   const { email } = await c.req.json().catch(() => ({}));
   const trimmed = String(email || '').trim();
   if (trimmed && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(trimmed)) return c.json({ error: '이메일 형식이 올바르지 않습니다.' }, 400);
-  await db.prepare("UPDATE users SET email = ?, updated_at = strftime('%Y-%m-%dT%H:%M:%fZ','now') WHERE id = ?").bind(trimmed || null, user.id).run();
+  await db.prepare("UPDATE users SET email = ?, updated_at = now_iso() WHERE id = ?").bind(trimmed || null, user.id).run();
   return c.json({ ok: true });
 });
 

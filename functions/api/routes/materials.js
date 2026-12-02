@@ -85,7 +85,7 @@ app.get('/:id/impact', requirePermission('materials', 'view'), async (c) => {
            SELECT p.id, p.production_date, p.product_type, p.specimen_no, p.lot
            FROM production_sub_components psc JOIN production_records p ON p.id = psc.production_id
            WHERE psc.component_material_id = ? OR psc.parent_material_id = ?
-         ) ORDER BY production_date DESC`
+         ) ORDER BY production_date DESC, id`
       )
       .bind(id, id, id)
       .all(),

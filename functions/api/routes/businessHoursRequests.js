@@ -79,7 +79,7 @@ app.put('/:id/approve', async (c) => {
   if (!reqRow) return c.json({ error: 'not_found' }, 404);
   await db.batch([
     db
-      .prepare("UPDATE business_hours_exceptions SET status='approved', resolved_at=strftime('%Y-%m-%dT%H:%M:%fZ','now'), resolved_by=? WHERE id=?")
+      .prepare("UPDATE business_hours_exceptions SET status='approved', resolved_at=now_iso(), resolved_by=? WHERE id=?")
       .bind(actor.id, id),
     logAudit(db, {
       user: actor, targetType: 'business_hours_exception', targetId: reqRow.user_id, actionType: 'update',
@@ -101,7 +101,7 @@ app.put('/:id/reject', async (c) => {
   if (!reqRow) return c.json({ error: 'not_found' }, 404);
   await db.batch([
     db
-      .prepare("UPDATE business_hours_exceptions SET status='rejected', resolved_at=strftime('%Y-%m-%dT%H:%M:%fZ','now'), resolved_by=? WHERE id=?")
+      .prepare("UPDATE business_hours_exceptions SET status='rejected', resolved_at=now_iso(), resolved_by=? WHERE id=?")
       .bind(actor.id, id),
     logAudit(db, {
       user: actor, targetType: 'business_hours_exception', targetId: reqRow.user_id, actionType: 'update',

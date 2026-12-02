@@ -60,7 +60,7 @@ app.put('/:id/reactivate', requirePermission('recipes', 'edit'), async (c) => {
   const existing = await db.prepare('SELECT id, name FROM recipes WHERE id = ?').bind(id).first();
   if (!existing) return c.json({ error: 'not_found' }, 404);
   await db.batch([
-    db.prepare("UPDATE recipes SET is_active = 1, deactivated_at = NULL, updated_at=strftime('%Y-%m-%dT%H:%M:%fZ','now') WHERE id = ?").bind(id),
+    db.prepare("UPDATE recipes SET is_active = 1, deactivated_at = NULL, updated_at=now_iso() WHERE id = ?").bind(id),
     logAudit(db, { user: c.get('user'), targetType: 'recipe', targetId: id, actionType: 'restore', detail: existing.name }),
   ]);
   return c.json({ ok: true });
@@ -223,7 +223,7 @@ app.put('/:id', requirePermission('recipes', 'edit'), async (c) => {
         `UPDATE recipes SET name=?, product_type=?, category=?, target_density=?, target_hardness=?,
           version_label=?, note=?, total_weight_kg=?, liquid_ratio_mdi=?,
           size_target_s=?, size_target_ss=?, size_target_q=?, size_target_k_kk=?,
-          updated_at=strftime('%Y-%m-%dT%H:%M:%fZ','now') WHERE id=?`
+          updated_at=now_iso() WHERE id=?`
       )
       .bind(
         name, product_type, category,
@@ -258,7 +258,7 @@ app.delete('/:id', requirePermission('recipes', 'delete'), async (c) => {
   const existing = await db.prepare('SELECT name FROM recipes WHERE id = ?').bind(id).first();
   await db.batch([
     db
-      .prepare("UPDATE recipes SET is_active = 0, deactivated_at=strftime('%Y-%m-%dT%H:%M:%fZ','now'), updated_at=strftime('%Y-%m-%dT%H:%M:%fZ','now') WHERE id = ?")
+      .prepare("UPDATE recipes SET is_active = 0, deactivated_at=now_iso(), updated_at=now_iso() WHERE id = ?")
       .bind(id),
     logAudit(db, { user: c.get('user'), targetType: 'recipe', targetId: id, actionType: 'delete', detail: existing?.name || null }),
   ]);

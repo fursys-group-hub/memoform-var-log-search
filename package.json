@@ -7,14 +7,16 @@
     "build": "npm run build --workspace=client",
     "dev": "npm run build --workspace=client && wrangler pages dev client/dist",
     "deploy": "npm run build --workspace=client && wrangler pages deploy client/dist",
-    "db:local": "wrangler d1 execute DB --local --file=schema.sql",
-    "db:remote": "wrangler d1 execute DB --remote --file=schema.sql"
+    "db:schema": "node scripts/pg-apply-schema.mjs",
+    "db:import-d1": "node scripts/pg-import-d1.mjs"
   },
   "workspaces": [
     "client"
   ],
   "dependencies": {
-    "hono": "^4.12.27"
+    "hono": "^4.12.27",
+    "postgres": "^3.4.10",
+    "subtls": "0.5.0"
   },
   "devDependencies": {
     "wrangler": "^4.107.0"

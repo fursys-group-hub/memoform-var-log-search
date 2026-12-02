@@ -80,7 +80,7 @@ app.put('/:id/approve', async (c) => {
     });
     writes.push(
       db
-        .prepare("UPDATE permission_requests SET status='approved', resolved_at=strftime('%Y-%m-%dT%H:%M:%fZ','now'), resolved_by=? WHERE id=?")
+        .prepare("UPDATE permission_requests SET status='approved', resolved_at=now_iso(), resolved_by=? WHERE id=?")
         .bind(actor.id, id)
     );
     await db.batch(writes);
@@ -109,7 +109,7 @@ app.put('/:id/approve', async (c) => {
       )
       .bind(reqRow.user_id, reqRow.page_key, next.view ? 1 : 0, next.create ? 1 : 0, next.edit ? 1 : 0, next.delete ? 1 : 0, next.purge ? 1 : 0),
     db
-      .prepare("UPDATE permission_requests SET status='approved', resolved_at=strftime('%Y-%m-%dT%H:%M:%fZ','now'), resolved_by=? WHERE id=?")
+      .prepare("UPDATE permission_requests SET status='approved', resolved_at=now_iso(), resolved_by=? WHERE id=?")
       .bind(actor.id, id),
     logAudit(db, {
       user: actor, targetType: 'user', targetId: reqRow.user_id, actionType: 'permission_change',
@@ -130,7 +130,7 @@ app.put('/:id/reject', async (c) => {
   const reqRow = await db.prepare("SELECT id FROM permission_requests WHERE id = ? AND status = 'pending'").bind(id).first();
   if (!reqRow) return c.json({ error: 'not_found' }, 404);
   await db
-    .prepare("UPDATE permission_requests SET status='rejected', resolved_at=strftime('%Y-%m-%dT%H:%M:%fZ','now'), resolved_by=? WHERE id=?")
+    .prepare("UPDATE permission_requests SET status='rejected', resolved_at=now_iso(), resolved_by=? WHERE id=?")
     .bind(actor.id, id)
     .run();
   return c.json({ ok: true });

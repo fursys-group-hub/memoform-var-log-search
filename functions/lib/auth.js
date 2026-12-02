@@ -66,7 +66,7 @@ export async function createSession(db, userId) {
 
 export async function revokeSession(db, token) {
   if (!token) return;
-  await db.prepare("UPDATE sessions SET revoked_at = strftime('%Y-%m-%dT%H:%M:%fZ','now') WHERE id = ?").bind(token).run();
+  await db.prepare("UPDATE sessions SET revoked_at = now_iso() WHERE id = ?").bind(token).run();
 }
 
 // 세션 + 사용자(활성 상태)를 함께 조회한다 - 비활성화·세션 만료·세션 취소 중 하나라도 걸리면 null.
@@ -78,7 +78,7 @@ export async function getSessionUser(db, token) {
     .prepare(
       `SELECT u.id, u.username, u.name, u.department, u.email, u.is_active, u.is_super_admin, u.must_change_password
        FROM sessions s JOIN users u ON u.id = s.user_id
-       WHERE s.id = ? AND s.revoked_at IS NULL AND s.expires_at > strftime('%Y-%m-%dT%H:%M:%fZ','now')`
+       WHERE s.id = ? AND s.revoked_at IS NULL AND s.expires_at > now_iso()`
     )
     .bind(token)
     .first();
@@ -162,7 +162,7 @@ export async function buildTempGrantWrites(db, { actor, userId, pageKey, action,
           `INSERT INTO temp_permissions (user_id, page_key, action, granted_by, expires_at)
            VALUES (?, ?, ?, ?, ?)
            ON CONFLICT(user_id, page_key, action) DO UPDATE SET
-             granted_by = excluded.granted_by, granted_at = strftime('%Y-%m-%dT%H:%M:%fZ','now'),
+             granted_by = excluded.granted_by, granted_at = now_iso(),
              expires_at = excluded.expires_at, revoked_at = NULL, revoked_by = NULL`
         )
         .bind(userId, pageKey, a, actor.id, expiresAt)

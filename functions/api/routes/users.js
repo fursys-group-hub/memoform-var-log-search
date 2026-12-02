@@ -81,7 +81,7 @@ app.put('/:id', requirePermission('users', 'edit'), async (c) => {
   }
   await db.batch([
     db
-      .prepare("UPDATE users SET name = COALESCE(?, name), department = COALESCE(?, department), email = ?, is_active = ?, is_super_admin = ?, updated_at = strftime('%Y-%m-%dT%H:%M:%fZ','now') WHERE id = ?")
+      .prepare("UPDATE users SET name = COALESCE(?, name), department = COALESCE(?, department), email = ?, is_active = ?, is_super_admin = ?, updated_at = now_iso() WHERE id = ?")
       .bind(name ?? null, department ?? null, nextEmail || null, nextActive ? 1 : 0, nextSuperAdmin ? 1 : 0, id),
     logAudit(db, {
       user: actor, targetType: 'user', targetId: id, actionType: 'update',
@@ -105,7 +105,7 @@ app.put('/:id/reset-password', requirePermission('users', 'edit'), async (c) => 
   const hash = await hashPassword(new_password);
   await db.batch([
     db
-      .prepare("UPDATE users SET password_hash = ?, must_change_password = 1, is_locked = 0, failed_attempts = 0, updated_at = strftime('%Y-%m-%dT%H:%M:%fZ','now') WHERE id = ?")
+      .prepare("UPDATE users SET password_hash = ?, must_change_password = 1, is_locked = 0, failed_attempts = 0, updated_at = now_iso() WHERE id = ?")
       .bind(hash, id),
     logAudit(db, {
       user: actor, targetType: 'user', targetId: id, actionType: 'update',
@@ -193,7 +193,7 @@ app.put('/:id/temp-permissions/revoke', requirePermission('users', 'edit'), asyn
   if (before.revoked_at) return c.json({ ok: true }); // 이미 회수됨 - 중복 처리라도 성공으로 둔다
   await db.batch([
     db
-      .prepare("UPDATE temp_permissions SET revoked_at = strftime('%Y-%m-%dT%H:%M:%fZ','now'), revoked_by = ? WHERE user_id = ? AND page_key = ? AND action = ?")
+      .prepare("UPDATE temp_permissions SET revoked_at = now_iso(), revoked_by = ? WHERE user_id = ? AND page_key = ? AND action = ?")
       .bind(actor.id, id, page_key, action),
     logAudit(db, {
       user: actor, targetType: 'user', targetId: id, actionType: 'temp_permission_revoke',

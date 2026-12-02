@@ -76,7 +76,7 @@ app.put('/:id/archive', requirePermission('blend_calc', 'delete'), async (c) => 
   const existing = await db.prepare('SELECT id, base_name FROM block_blend_downloads WHERE id = ?').bind(id).first();
   if (!existing) return c.json({ error: 'not_found' }, 404);
   await db.batch([
-    db.prepare("UPDATE block_blend_downloads SET deleted_at=strftime('%Y-%m-%dT%H:%M:%fZ','now'), delete_reason=?, deleted_by=? WHERE id=?").bind(String(reason).trim(), actor.name, id),
+    db.prepare("UPDATE block_blend_downloads SET deleted_at=now_iso(), delete_reason=?, deleted_by=? WHERE id=?").bind(String(reason).trim(), actor.name, id),
     logAudit(db, { user: actor, targetType: 'blend_download', targetId: id, actionType: 'delete', detail: `${existing.base_name || ''} - ${reason.trim()}` }),
   ]);
   return c.json({ ok: true });
