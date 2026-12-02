@@ -6,7 +6,7 @@
 //  - 동시 요청이 몰려 연결 수 초과 오류가 나면 잠깐 기다렸다 다시 시도한다.
 // TLS: Supabase 자체 CA 인증서 때문에 Workers 내장 TLS를 못 쓰므로 pgTlsSocket.js 참고.
 import postgres from 'postgres';
-import { tlsPgSocket, workersTransport } from './pgTlsSocket.js';
+import { tlsPgSocket, SUPABASE_ROOT_CA } from './pgTlsSocket.js';
 
 const RETRY_DELAYS_MS = [150, 300, 500, 800, 1200, 1600, 2000, 2500];
 
@@ -110,32 +110,64 @@ function toD1Result(rows, insert) {
   };
 }
 
+const COMMON_OPTIONS = {
+  prepare: true,
+  fetch_types: false,
+  connect_timeout: 15,
+  // COUNT/SUM 등 bigint·numeric 결과를 D1처럼 숫자로 받는다.
+  types: {
+    bigint: { to: 20, from: [20], serialize: (x) => String(x), parse: (x) => Number(x) },
+    numeric: { to: 1700, from: [1700], serialize: (x) => String(x), parse: (x) => Number(x) },
+  },
+};
+
+// Cloudflare Workers: 요청마다 연결 1개, TLS는 pgTlsSocket.js(JS TLS)로 직접 맺는다.
+function workersClient(url, transport) {
+  const { hostname, port } = new URL(url);
+  return postgres(url, {
+    ...COMMON_OPTIONS,
+    max: 1,
+    idle_timeout: 5,
+    ssl: false,
+    socket: async () => tlsPgSocket(hostname, await transport(hostname, Number(port) || 5432)),
+  });
+}
+
+// Node(사내 서버): 프로세스 전체가 연결 풀 하나를 함께 쓴다. 재배포 때 옛·새 컨테이너가 잠깐 겹쳐도
+// 합계 4개 이하가 되도록 컨테이너당 최대 2개. TLS는 Node 내장 TLS + Supabase 루트 인증서로 검증.
+export const NODE_POOL_MAX = 2;
+const nodePools = new Map();
+function nodeClient(url) {
+  let pool = nodePools.get(url);
+  if (!pool) {
+    pool = postgres(url, {
+      ...COMMON_OPTIONS,
+      max: NODE_POOL_MAX,
+      idle_timeout: 30,
+      max_lifetime: 60 * 30,
+      ssl: { ca: SUPABASE_ROOT_CA, rejectUnauthorized: true },
+    });
+    nodePools.set(url, pool);
+  }
+  return pool;
+}
+
+export async function closeNodePools() {
+  await Promise.all([...nodePools.values()].map((p) => p.end({ timeout: 5 }).catch(() => {})));
+  nodePools.clear();
+}
+
 class PgDatabase {
-  constructor(url, transport) {
+  constructor(url, { transport } = {}) {
     this.url = url;
     this.transport = transport;
+    this.shared = !transport; // Node 공유 풀이면 요청 끝에 닫지 않는다
     this.sql = null;
   }
   client() {
     if (!this.sql) {
       if (!this.url) throw new Error('DATABASE_URL이 설정되지 않았습니다.');
-      const { hostname, port } = new URL(this.url);
-      const transport = this.transport;
-      this.sql = postgres(this.url, {
-        max: 1,
-        // TLS는 pgTlsSocket.js 가 Supabase 루트 인증서로 검증하며 직접 맺는다(그래서 여기 ssl은 끔).
-        ssl: false,
-        socket: async () => tlsPgSocket(hostname, await transport(hostname, Number(port) || 5432)),
-        prepare: true,
-        fetch_types: false,
-        connect_timeout: 15,
-        idle_timeout: 5,
-        // COUNT/SUM 등 bigint·numeric 결과를 D1처럼 숫자로 받는다.
-        types: {
-          bigint: { to: 20, from: [20], serialize: (x) => String(x), parse: (x) => Number(x) },
-          numeric: { to: 1700, from: [1700], serialize: (x) => String(x), parse: (x) => Number(x) },
-        },
-      });
+      this.sql = this.transport ? workersClient(this.url, this.transport) : nodeClient(this.url);
     }
     return this.sql;
   }
@@ -156,7 +188,7 @@ class PgDatabase {
     );
   }
   async close() {
-    if (this.sql) {
+    if (this.sql && !this.shared) {
       const s = this.sql;
       this.sql = null;
       await s.end({ timeout: 2 }).catch(() => {});
@@ -164,7 +196,7 @@ class PgDatabase {
   }
 }
 
-// transport: 암호화 없는 TCP 연결을 만드는 함수 (기본: Cloudflare Workers의 cloudflare:sockets)
-export function createDb(url, transport = workersTransport) {
-  return new PgDatabase(url, transport);
+// options.transport 가 있으면 Workers 방식(그 함수로 암호화 없는 TCP를 연다), 없으면 Node 공유 풀.
+export function createDb(url, options = {}) {
+  return new PgDatabase(url, options);
 }

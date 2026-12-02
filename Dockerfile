@@ -1,0 +1,28 @@
+# FoamNote - 사내 AI Hub(Coolify) 배포용
+# 1) 화면(React) 빌드
+FROM node:22-alpine AS build
+WORKDIR /app
+COPY package.json package-lock.json ./
+COPY client/package.json client/
+RUN npm ci
+COPY . .
+RUN npm run build
+
+# 2) 실행 이미지: Node 서버(/api + 정적 파일)
+FROM node:22-alpine
+WORKDIR /app
+ENV NODE_ENV=production \
+    PORT=3000
+COPY package.json package-lock.json ./
+COPY client/package.json client/
+RUN npm ci --omit=dev --ignore-scripts && npm cache clean --force
+COPY functions functions
+COPY shared shared
+COPY server server
+COPY --from=build /app/client/dist client/dist
+USER node
+EXPOSE 3000
+# 앱은 IPv4/IPv6 모두 듣지만, 점검은 IPv4 주소로 명시한다(alpine 의 localhost 는 ::1 을 먼저 시도)
+HEALTHCHECK --interval=30s --timeout=5s --start-period=20s --retries=3 \
+  CMD wget -qO- http://127.0.0.1:3000/api/health || exit 1
+CMD ["node", "server/index.mjs"]

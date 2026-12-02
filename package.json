@@ -2,11 +2,12 @@
   "name": "foamnote-app",
   "private": true,
   "version": "0.1.0",
+  "type": "module",
   "scripts": {
+    "dev": "npm run build --workspace=client && node --env-file=.dev.vars server/index.mjs",
     "dev:client": "npm run dev --workspace=client",
     "build": "npm run build --workspace=client",
-    "dev": "npm run build --workspace=client && wrangler pages dev client/dist",
-    "deploy": "npm run build --workspace=client && wrangler pages deploy client/dist",
+    "start": "node server/index.mjs",
     "db:schema": "node scripts/pg-apply-schema.mjs",
     "db:import-d1": "node scripts/pg-import-d1.mjs"
   },
@@ -14,6 +15,7 @@
     "client"
   ],
   "dependencies": {
+    "@hono/node-server": "^1.19.19",
     "hono": "^4.12.27",
     "postgres": "^3.4.10",
     "subtls": "0.5.0"

@@ -1,3 +1,4 @@
+import { clientIp } from '../../lib/clientIp.js';
 import { Hono } from 'hono';
 import {
   hashPassword, verifyPassword, createSession, revokeSession, requireAuth, logAudit,
@@ -85,7 +86,7 @@ async function notifyAdminsOfLockout(db, env, lockedUser) {
 // 않으므로 재배포해도 비밀번호가 초기화되지 않는다). 그 외에는 항상 DB에 저장된 해시로만 검증한다.
 app.post('/login', async (c) => {
   const db = c.env.DB;
-  const ip = c.req.header('CF-Connecting-IP') || null;
+  const ip = clientIp(c);
   const userAgent = c.req.header('User-Agent') || null;
   const { username, password } = await c.req.json().catch(() => ({}));
   if (!username || !password) return c.json({ error: '아이디와 비밀번호를 입력하세요.' }, 400);

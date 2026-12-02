@@ -1,3 +1,4 @@
+import { clientIp } from '../../lib/clientIp.js';
 // 보안 로그(로그인 기록·다운로드 기록·캡쳐 시도 기록·관리자 알림) - 조회는 전부 최종관리자 전용(페이지
 // 권한으로 위임하지 않는다, permissionRequests.js의 requireSuperAdmin과 같은 방식). 기록 생성(POST)만
 // 로그인한 누구나 - 본인이 한 다운로드/캡쳐 이벤트를 스스로 신고하는 구조이고, user/ip/시각은 서버가 채운다.
@@ -26,7 +27,7 @@ function dateRangeConditions(c, column) {
 app.post('/download-log', async (c) => {
   const db = c.env.DB;
   const user = c.get('user');
-  const ip = c.req.header('CF-Connecting-IP') || null;
+  const ip = clientIp(c);
   const { filename, target_label, download_type } = await c.req.json().catch(() => ({}));
   if (!filename || !download_type) return c.json({ error: 'filename/download_type이 필요합니다.' }, 400);
   await db
@@ -39,7 +40,7 @@ app.post('/download-log', async (c) => {
 app.post('/capture-log', async (c) => {
   const db = c.env.DB;
   const user = c.get('user');
-  const ip = c.req.header('CF-Connecting-IP') || null;
+  const ip = clientIp(c);
   const { event_type, page_path, context_label } = await c.req.json().catch(() => ({}));
   if (!['printscreen', 'print', 'visibility_hidden'].includes(event_type)) return c.json({ error: '알 수 없는 event_type입니다.' }, 400);
   await db
