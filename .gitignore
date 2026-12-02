@@ -3,3 +3,6 @@ client/dist/
 .wrangler/
 .dev.vars
 *.log
+.env
+.env.*
+.fursys-deploy-hub/
