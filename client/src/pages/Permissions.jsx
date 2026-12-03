@@ -371,7 +371,8 @@ function UsersPanel() {
           .filter(Boolean);
     const permBlock = permLines.length === 0 ? '부여된 페이지 권한 없음' : (account.is_super_admin ? permLines[0] : permLines.join('\n'));
     return [
-      'https://foamnote-app.pages.dev/login', '',
+      'https://ai-hub.fursys.com/appstore/337',
+      'AI HUB에서 FoamNote 검색', '',
       `ID : ${account.username}`, `P.W : ${account.initial_password}`, '',
       '폼노트 접속 링크와 로그인 정보를 공유드립니다.', '최초 로그인 시 비밀번호를 변경해 주세요.', '',
       `계정 유형 : ${account.is_super_admin ? '최종관리자' : '일반 계정'}`,
