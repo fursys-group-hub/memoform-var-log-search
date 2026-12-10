@@ -439,9 +439,18 @@ tr:hover td { background: #fafaff; }
   .blend-board-table, .blend-board-mini, .blend-board-table *, .blend-board-mini * {
     -webkit-print-color-adjust: exact; print-color-adjust: exact; color-adjust: exact;
   }
-  .blend-board-table, .blend-board-mini { color: #1f2430 !important; font-size: 13px !important; }
-  .blend-board-table th, .blend-board-table td, .blend-board-mini th, .blend-board-mini td { border: 1px solid #E5E7EB !important; padding: 5px 4px !important; }
-  .blend-board-cell { background: #fff !important; font-size: 12px !important; padding: 4px !important; }
+  /* 계절별 레시피 엑셀 원본의 색상·테두리를 그대로 옮긴다 - 여름철(주황) #F8CBAD / 겨울철(파랑)
+     #9BC2E6 머리글, 진한 검정 테두리, 데이터 칸은 흰 배경(파스텔 톤 구분 대신 머리글 색으로만
+     여름/겨울을 구분해 한눈에 띄게 한다). 글씨는 굵게, 크기는 기존보다 2pt 상당 키움. */
+  .blend-board-table, .blend-board-mini { color: #000 !important; font-size: 15px !important; font-weight: 700 !important; }
+  .blend-board-table th, .blend-board-table td, .blend-board-mini th, .blend-board-mini td { border: 1.5px solid #1a1a1a !important; padding: 5px 4px !important; }
+  .blend-board-table thead th:nth-child(2) { background: #F8CBAD !important; }
+  .blend-board-table thead th:nth-child(3) { background: #9BC2E6 !important; }
+  .blend-board-table tbody tr td:nth-child(2) .blend-board-mini thead th { background: #F8CBAD !important; }
+  .blend-board-table tbody tr td:nth-child(3) .blend-board-mini thead th { background: #9BC2E6 !important; }
+  .blend-board-mini tbody td:nth-child(1), .blend-board-mini tbody td:nth-child(2),
+  .blend-board-mini tbody td:nth-child(3), .blend-board-mini tbody td:nth-child(4) { background: #fff !important; }
+  .blend-board-cell { background: #fff !important; font-size: 14px !important; font-weight: 700 !important; padding: 4px !important; }
   .blend-board-cell:hover { background: #fff !important; }
   .page-header { margin-bottom: 8px; }
   .page-header p.hint-text { color: #000 !important; }
