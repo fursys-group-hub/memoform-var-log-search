@@ -47,7 +47,13 @@ export function AuthProvider({ children }) {
   }, []);
 
   const refresh = useCallback(async () => {
-    const token = getSessionToken();
+    let token = getSessionToken();
+    // 뷰어(데모) 빌드는 로그인 화면 없이 바로 들어간다 - 토큰이 없으면 가짜 토큰을 하나 만들어 둔다
+    // (demoMock.js는 어떤 토큰이 와도 항상 로그인된 것으로 응답하므로 이것만으로 충분하다).
+    if (!token && import.meta.env.VITE_DEMO_MODE === 'true') {
+      token = 'demo-auto-token';
+      setSessionToken(token);
+    }
     if (!token) { setUser(null); setPermissions({}); setMyRequests([]); setTempPermissions([]); setWithinBusinessHours(true); setLoading(false); return; }
     try {
       const res = await api.get('/auth/me');

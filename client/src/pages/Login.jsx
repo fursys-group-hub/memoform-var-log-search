@@ -40,7 +40,7 @@ export default function Login() {
       <div className="login-mascot-wrap">
         <img src={mascotLoginImg} alt="" aria-hidden="true" className="login-mascot-img" />
         <a href="/viewer" className="login-mascot-bubble">
-          계정 없이 뷰어(조회 전용 데모)로 둘러보기
+          계정 없이 뷰어로 둘러보기
         </a>
       </div>
       {loginMessage && (

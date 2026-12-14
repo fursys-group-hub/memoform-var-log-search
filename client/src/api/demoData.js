@@ -55,6 +55,15 @@ function materialLine(material, seq, amount, calcGroup = null) {
   };
 }
 
+// 데모용 의사난수(실제 배합값이 아니다) - 레시피마다 자연스러운 편차를 주기 위한 용도일 뿐,
+// 실제 회사 배합비와는 무관하다. 같은 (seed, base)는 항상 같은 값을 내므로 빌드마다 바뀌지 않는다.
+function jitter(seed, base, spread = 0.12) {
+  const n = Math.sin(seed * 12.9898 + base * 78.233) * 43758.5453;
+  const frac = n - Math.floor(n);
+  const factor = 1 + (frac - 0.5) * 2 * spread;
+  return Math.round(base * factor * 100) / 100;
+}
+
 function buildRecipes(materials) {
   const byName = Object.fromEntries(materials.map((m) => [m.name, m]));
   // 아래 사이즈 목표값은 전부 가상의 예시 수치다(실제 생산 규격과 무관).
@@ -67,15 +76,18 @@ function buildRecipes(materials) {
   ];
   return base.map((b, i) => {
     const id = 101 + i;
+    // 가교제·정포제·촉매·발포제 등 보조 원료는 실제 배합에서도 통상 폴리올(POL) 쪽 배합군에
+    // 함께 투입되므로 calc_group을 'pol'로 둔다(이게 빠져 있으면 '배합군이 정해지지 않아
+    // 계산할 수 없다'는 오류가 난다) - 수치는 전부 가상이며 레시피마다 약간씩 다르게 흔들어 둔다.
     const materialsList = [
-      materialLine(byName['데모_Base Polyol'], 1, 50 + i, 'polyol'),
-      materialLine(byName['데모_보조 Polyol'], 2, 10 + i, 'polyol'),
-      materialLine(byName['데모_MDI'], 3, 32 + i, 'mdi'),
-      materialLine(byName['데모_가교제'], 4, 1.2, null),
-      materialLine(byName['데모_정포제'], 5, 0.8, null),
-      materialLine(byName['데모_촉매A'], 6, 0.3, null),
-      materialLine(byName['데모_촉매B'], 7, 0.2, null),
-      materialLine(byName['데모_발포제'], 8, 2.5, null),
+      materialLine(byName['데모_Base Polyol'], 1, jitter(i, 50 + i, 0.05), 'pol'),
+      materialLine(byName['데모_보조 Polyol'], 2, jitter(i + 10, 10 + i, 0.1), 'pol'),
+      materialLine(byName['데모_MDI'], 3, jitter(i + 20, 32 + i, 0.05), 'mdi'),
+      materialLine(byName['데모_가교제'], 4, jitter(i + 30, 1.2), 'pol'),
+      materialLine(byName['데모_정포제'], 5, jitter(i + 40, 0.8), 'pol'),
+      materialLine(byName['데모_촉매A'], 6, jitter(i + 50, 0.3), 'pol'),
+      materialLine(byName['데모_촉매B'], 7, jitter(i + 60, 0.2), 'pol'),
+      materialLine(byName['데모_발포제'], 8, jitter(i + 70, 2.5), 'pol'),
     ];
     return {
       id, name: `데모_${b.product_type}_표준-2026`, product_type: b.product_type, category: null,
@@ -96,7 +108,7 @@ function buildInactiveRecipe(materials) {
     total_weight_kg: 100, liquid_ratio_mdi: 31,
     size_target_s: 56, size_target_ss: 68, size_target_q: 92, size_target_k_kk: 99,
     is_active: 0, deactivated_at: '2026-06-01T00:00:00.000Z', created_at: '2025-01-01T00:00:00.000Z', updated_at: '2026-06-01T00:00:00.000Z',
-    materials: [materialLine(byName['데모_Base Polyol'], 1, 49, 'polyol'), materialLine(byName['데모_MDI'], 2, 31, 'mdi')],
+    materials: [materialLine(byName['데모_Base Polyol'], 1, 49, 'pol'), materialLine(byName['데모_MDI'], 2, 31, 'mdi')],
     sub_overrides: [],
   };
 }
