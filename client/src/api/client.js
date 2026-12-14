@@ -17,7 +17,13 @@ function safeStringify(data) {
   }
 }
 
+// 뷰어(데모) 빌드(VITE_DEMO_MODE=true)에서는 실제 서버를 전혀 호출하지 않고 가짜 데이터로만
+// 응답한다 - 이 분기를 타지 않는 일반 빌드는 기존 동작과 완전히 동일하다.
 async function request(path, options = {}) {
+  if (import.meta.env.VITE_DEMO_MODE === 'true') {
+    const { demoRequest } = await import('./demoMock.js');
+    return demoRequest(path, options);
+  }
   let res;
   const headers = { 'Content-Type': 'application/json' };
   try {
