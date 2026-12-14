@@ -64,6 +64,9 @@ body {
   .login-mascot-img { width: 106px; }
   .login-mascot-bubble { width: 112px; right: -72px; font-size: 12px; padding: 7px 9px; }
 }
+.login-guide-link {
+  color: var(--sub, #5B6270); font-size: 12.5px; text-decoration: underline;
+}
 .app-shell { display: flex; min-height: 100vh; }
 
 .bottom-nav { display: none; }

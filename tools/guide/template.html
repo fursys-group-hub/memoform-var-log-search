@@ -1,0 +1,407 @@
+<!doctype html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>__TITLE__</title>
+<style>
+
+/* 레이아웃: 왼쪽 실제 화면(짚는 곳을 확대 · 나머지는 어둡게) · 오른쪽 설명 카드와 목차. 좁으면 위아래. 교육 자료라 밝은 화면 하나로 고정 */
+:root{
+  color-scheme:light;
+  --bg:#F4F5F7; --card:#FFFFFF; --ink:#1F2430; --sub:#5B6270; --line:#DCDFE5;
+  --hl:#6D28D9; --hl-soft:#EDE7FB;
+  --prod:#6D28D9; --mfg:#0E7C6B;
+  --wip:#1D4ED8;
+  --ok:#0E7C6B; --ok-soft:#E3F4F0; --ng:#C0261B; --ng-soft:#FCE9E7;
+  --font:"Malgun Gothic","Noto Sans KR","Apple SD Gothic Neo",system-ui,sans-serif;
+}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--ink);font-family:var(--font);font-size:14px;line-height:1.6;word-break:keep-all}
+button{font-family:inherit}
+button:focus-visible{outline:2px solid var(--hl);outline-offset:2px}
+.wrap{max-width:1600px;margin:0 auto;padding-block:18px 32px;padding-left:max(16px,env(safe-area-inset-left,0px));padding-right:max(16px,env(safe-area-inset-right,0px));display:flex;flex-direction:column;gap:14px}
+
+.top{display:flex;flex-wrap:wrap;align-items:baseline;gap:4px 14px}
+.top h1{margin:0;font-size:20px;letter-spacing:-.01em;text-wrap:balance}
+.top .menu{font-size:12.5px;color:var(--sub)}
+
+.main{display:grid;grid-template-columns:minmax(0,1fr) 300px;gap:16px;align-items:start}
+.bubble{position:absolute;z-index:5;width:380px;max-width:calc(100% - 24px);display:flex;flex-direction:column;gap:0;background:var(--card);border-radius:12px;box-shadow:0 12px 32px rgba(20,22,30,.28),0 0 0 2px var(--hl);transition:left .45s cubic-bezier(.3,.7,.2,1),top .45s cubic-bezier(.3,.7,.2,1)}
+.bubble .card{position:relative;border:0;border-radius:12px 12px 0 0;padding:16px 18px 12px;min-height:0;overflow-y:auto;flex:0 1 auto}
+.bubble .nav{position:relative;background:var(--card);border-radius:0 0 12px 12px;padding:0 18px 16px}
+/* 꼬리 — 마름모 반쪽이 말풍선 밖으로 나와 짚는 곳을 가리킨다 */
+.bubble::before{content:"";position:absolute;width:16px;height:16px;background:var(--card);transform:rotate(45deg);box-shadow:0 0 0 2px var(--hl)}
+.bubble.side-r::before{left:-8px;top:var(--ny)}
+.bubble.side-l::before{right:-8px;top:var(--ny)}
+.bubble.side-b::before{top:-8px;left:var(--nx)}
+.bubble.side-t::before{bottom:-8px;left:var(--nx)}
+.bubble.side-n::before,.bubble.flow::before{display:none}
+.bubble.flow{position:static;width:auto;max-width:none;box-shadow:0 0 0 2px var(--hl)}
+@media (prefers-reduced-motion:reduce){ .bubble{transition:none} }
+.view{display:flex;flex-direction:column;gap:8px;min-width:0}
+.viewbar{display:flex;align-items:center;gap:10px;min-height:30px}
+.viewbar .cap{font-size:13px;font-weight:700}
+.viewbar .cap small{font-weight:500;color:var(--sub);margin-left:6px}
+.viewbar .sp{flex:1}
+.ghost{border:1px solid var(--line);background:var(--card);color:var(--ink);border-radius:6px;padding:4px 12px;font-size:12.5px;cursor:pointer}
+.ghost[aria-pressed="true"]{background:var(--ink);border-color:var(--ink);color:#fff}
+
+.stage{position:relative;background:var(--card);border:1px solid var(--line);border-radius:10px;overflow:hidden}
+.zoom{position:absolute;left:0;top:0;width:100%;transform-origin:0 0;transition:transform .55s cubic-bezier(.3,.7,.2,1)}
+.zoom img{display:block;width:100%;height:auto}
+.stage.loading::before{content:"";position:absolute;z-index:6;left:0;top:0;height:3px;width:35%;background:var(--hl);animation:loadbar 1s ease-in-out infinite}
+@keyframes loadbar{from{transform:translateX(-100%)}to{transform:translateX(290%)}}
+.dim{position:absolute;inset:0;width:100%;height:100%;pointer-events:none}
+.box{position:absolute;border:calc(3px / var(--s)) solid var(--c,var(--hl));border-radius:calc(4px / var(--s));pointer-events:none}
+.box .tag{position:absolute;left:calc(-3px / var(--s));top:calc(-3px / var(--s));transform:translateY(-100%);background:var(--c,var(--hl));color:#fff;font-size:calc(13px / var(--s));font-weight:700;padding:calc(2px / var(--s)) calc(9px / var(--s));border-radius:calc(5px / var(--s)) calc(5px / var(--s)) 0 0;white-space:nowrap}
+.box.in .tag{transform:none;border-radius:0 0 calc(5px / var(--s)) 0}
+.box.tr .tag{left:auto;right:calc(-3px / var(--s))}
+.box.pulse::after{content:"";position:absolute;inset:calc(-3px / var(--s));border:calc(3px / var(--s)) solid var(--c,var(--hl));border-radius:inherit;animation:pulse 1.6s ease-out infinite}
+@keyframes pulse{from{opacity:.9;transform:scale(1)}to{opacity:0;transform:scale(1.25)}}
+.lv{position:absolute;left:0;top:0;width:100%;height:100%;pointer-events:none}
+@media (prefers-reduced-motion:reduce){ .zoom{transition:none} .box.pulse::after{animation:none} }
+
+.panel{position:sticky;top:max(12px,env(safe-area-inset-top,0px));display:flex;flex-direction:column;gap:12px}
+.card{background:var(--card);border:1px solid var(--line);border-radius:10px;padding:16px 18px;display:flex;flex-direction:column;gap:10px}
+.prog{height:4px;border-radius:2px;background:var(--bg);overflow:hidden}
+.prog i{display:block;height:100%;background:var(--hl);transition:width .3s}
+.step-no{font-size:12px;font-weight:700;color:var(--hl);letter-spacing:.02em}
+.card h2{margin:0;font-size:18px;line-height:1.4;text-wrap:balance}
+.card p{margin:0}
+.card ul{margin:0;padding-left:18px;display:flex;flex-direction:column;gap:4px}
+.term{background:var(--hl-soft);border-radius:8px;padding:10px 12px;font-size:13px;display:flex;flex-direction:column;gap:2px}
+.warn{border:1px solid #F3C27A;background:#FFF7EA;border-radius:8px;padding:10px 12px;font-size:13px;display:flex;flex-direction:column;gap:4px}
+.warn b{color:#A15C00}
+.blue{color:var(--wip);font-weight:700}
+.nav{display:flex;gap:8px}
+.nav button{flex:1;border:1px solid var(--line);background:var(--card);color:var(--ink);border-radius:7px;padding:9px 0;font-size:14px;font-weight:700;cursor:pointer}
+.nav button.next{background:var(--hl);border-color:var(--hl);color:#fff}
+.nav button:disabled{opacity:.4;cursor:default}
+.nav button.first{flex:0 0 auto;padding:9px 14px;font-weight:500;font-size:13px}
+/* 전체 화면 — 이 페이지만 화면 가득(Esc 로 나옴) */
+.wrap:fullscreen{max-width:none;background:var(--bg);overflow:auto}
+.wrap:fullscreen .stage{align-self:center}
+.toc{display:flex;flex-direction:column;gap:1px;background:var(--card);border:1px solid var(--line);border-radius:10px;padding:8px;max-height:calc(100vh - 90px);overflow-y:auto}
+@media (max-width:1100px){ .toc{max-height:none} }
+.toc button{display:grid;grid-template-columns:22px minmax(0,1fr);gap:8px;align-items:center;text-align:left;border:0;background:transparent;border-radius:6px;padding:5px 8px;font-size:13px;color:var(--sub);cursor:pointer}
+.toc button span{display:inline-grid;place-items:center;width:22px;height:22px;border-radius:50%;background:var(--bg);font-size:11.5px;font-weight:700;color:var(--sub)}
+.toc button.done span{background:var(--hl-soft);color:var(--hl)}
+.toc button[aria-current="step"]{background:var(--hl-soft);color:var(--ink);font-weight:700}
+.toc button[aria-current="step"] span{background:var(--hl);color:#fff}
+.toc .prog{margin:4px 8px 4px}
+.toc .grp{font-size:11.5px;font-weight:700;color:var(--sub);padding:8px 8px 2px;letter-spacing:.02em}
+.hint{font-size:12px;color:var(--sub)}
+@media (max-width:1100px){ .main{grid-template-columns:1fr} .panel{position:static} }
+
+/* ── 안내서 추가 ── */
+.top .date{font-size:12.5px;color:var(--sub)}
+.toc .scr{font-size:12px;font-weight:700;color:var(--ink);padding:6px 8px 0 12px}
+.toc button{padding-left:14px}
+.toc button.pg{padding-left:8px}
+.say{margin:2px 0 0;padding:10px 12px;background:#F0EDFF;border-left:4px solid var(--hl);border-radius:0 8px 8px 0;font-size:13.5px;display:flex;flex-direction:column;gap:2px}
+.say b{font-size:11.5px;color:var(--hl)}
+#pagebox{display:none}
+.stage.is-page{height:auto!important;width:auto!important;overflow:visible}
+.stage.is-page .zoom{display:none}
+.stage.is-page #pagebox{display:block;padding:34px 38px}
+#pagebox h1{margin:0 0 12px;font-size:28px;line-height:1.3;text-wrap:balance}
+#pagebox .lead{font-size:18px;font-weight:700;margin:0 0 10px}
+#pagebox p{margin:0 0 10px}
+#pagebox .flowline{margin:18px 0;padding:16px 18px;background:var(--hl-soft);border-left:5px solid var(--hl);border-radius:8px;font-weight:700;font-size:15.5px}
+#pagebox .small,.pp .small{font-size:12.5px;color:var(--sub)}
+#pagebox table,.pp table{border-collapse:collapse;width:100%;margin:6px 0 14px}
+#pagebox td,#pagebox th,.pp td,.pp th{border:1px solid var(--line);padding:10px 12px;text-align:center;vertical-align:middle}
+#pagebox th,.pp th{background:var(--hl-soft)}
+#pagebox .gcards{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:10px;margin-top:16px}
+#pagebox .gcards div{background:var(--bg);border-radius:10px;padding:12px 14px;font-size:13px}
+#pagebox .gcards b{display:block;color:var(--hl);font-size:14px}
+@media (max-width:760px){ #pagebox .gcards{grid-template-columns:1fr} .stage.is-page #pagebox{padding:20px} }
+#print{display:none}
+@media print{
+  body{background:#fff}
+  .wrap{display:none!important}
+  #print{display:block}
+  .pp{break-after:page;padding:6mm 2mm}
+  .pp h2{margin:0 0 8px;font-size:20px}
+  .pg-grp{font-size:11px;font-weight:700;color:var(--hl)}
+  .pfig{position:relative;border:1px solid var(--line);border-radius:6px;overflow:hidden}
+  .pfig img{display:block;width:100%;height:auto}
+  .pbox{position:absolute;border:2.5px solid #6D28D9;border-radius:4px}
+  .pbox em{position:absolute;left:-2px;top:-2px;background:#6D28D9;color:#fff;font-style:normal;font-weight:700;font-size:11px;padding:1px 6px;border-radius:0 0 5px 0}
+  .pp ol{margin:10px 0;padding-left:20px;font-size:12.5px}
+  .pp li{margin:3px 0}
+  .say{break-inside:avoid}
+  *{-webkit-print-color-adjust:exact;print-color-adjust:exact}
+}
+</style>
+</head>
+<body>
+<div class="wrap">
+  <div class="top">
+    <h1>__TITLE__</h1>
+    <span class="menu">__MENU__</span>
+    <span class="date">__DATE__</span>
+  </div>
+  <div class="main">
+    <div class="view">
+      <div class="viewbar">
+        <span class="cap" id="cap"></span>
+        <span class="sp"></span>
+        <span class="hint" id="fsHint" hidden>전체 화면이 막혀 있습니다. 키보드 F11 을 눌러 주세요.</span>
+        <button type="button" class="ghost" id="sayBtn" aria-pressed="false" title="말풍선에 발표 대사를 함께 표시">발표 대사</button>
+        <button type="button" class="ghost" id="printBtn" title="화면별 1쪽으로 인쇄·PDF 저장">인쇄</button>
+        <button type="button" class="ghost" id="full">전체 화면</button>
+      </div>
+      <div class="stage" id="stage">
+        <div class="zoom" id="zoom"><img id="shot" alt=""></div>
+        <div id="pagebox"></div>
+        <div class="bubble" id="bubble">
+          <div class="card" id="card"></div>
+          <div class="nav">
+            <button type="button" id="first" class="first">처음으로</button>
+            <button type="button" id="prev">이전</button>
+            <button type="button" id="next" class="next">다음</button>
+          </div>
+        </div>
+      </div>
+    </div>
+    <div class="panel">
+      <div class="toc" id="toc"><div class="prog"><i id="progBar"></i></div></div>
+      <div class="hint">키보드 ← → 로 넘기고, Home 으로 처음으로 갑니다. 「발표 대사」를 켜면 말풍선에 대사가 함께 나옵니다.</div>
+    </div>
+  </div>
+</div>
+<div id="print"></div>
+<script>
+const SHOTS = __SHOTS__
+const R = __R__
+__CONTENT__
+// ── 단계 펼치기: 화면 하나 = 짚는 곳 여러 단계 ──
+const STEPS = []
+SCREENS.forEach((sc, si) => {
+  if (sc.page) return void STEPS.push({ ...sc, si, k: 0, n: 1, name: sc.title })
+  sc.steps.forEach((st, k) => STEPS.push({ ...st, grp: sc.grp, shot: sc.shot, name: sc.name, say: sc.say, si, k, n: sc.steps.length }))
+})
+
+let i = 0
+const seen = new Set([0])
+const $ = (id) => document.getElementById(id)
+const MAX_S = 2.4
+const store = { get(k) { try { return localStorage.getItem(k) } catch { return null } }, set(k, v) { try { localStorage.setItem(k, v) } catch {} } }
+let sayOn = store.get("guide-say") === "1"
+
+/** 사진 미리 받기 — 화면마다 한 번만 받아 풀어 둔다(decode) */
+const shotReady = {}, shotImg = {}
+function ready(key) {
+  if (!key) return Promise.resolve()
+  if (!shotReady[key]) {
+    const im = (shotImg[key] = new Image())
+    im.src = SHOTS[key].src
+    im.alt = `${SHOTS[key].cap} — ${SHOTS[key].note}`
+    shotReady[key] = (im.decode ? im.decode() : new Promise((ok) => { im.onload = ok })).catch(() => {})
+  }
+  return shotReady[key]
+}
+function preloadAll() {
+  const keys = [...new Set(STEPS.map((s) => s.shot).filter(Boolean))]
+  keys.reduce((p, k) => p.then(() => ready(k)), Promise.resolve())
+}
+
+let ticket = 0, loadTimer = 0
+function draw() {
+  const my = ++ticket, key = STEPS[i].shot, stage = $("stage")
+  clearTimeout(loadTimer)
+  loadTimer = setTimeout(() => { if (my === ticket) stage.classList.add("loading") }, 200)
+  ready(key).then(() => {
+    if (my !== ticket) return
+    clearTimeout(loadTimer)
+    stage.classList.remove("loading")
+    render()
+  })
+}
+
+function cardHTML(s) {
+  const where = s.page ? s.grp : `${s.grp} · ${s.name} ${s.k + 1}/${s.n}`
+  return `<span class="step-no">${i + 1} / ${STEPS.length} · ${where}</span>${s.page ? "" : `<h2>${s.title}</h2>`}${s.page ? "" : s.body}${s.more ?? ""}
+    ${sayOn && s.say ? `<blockquote class="say"><b>발표 대사</b>“${s.say}”</blockquote>` : ""}`
+}
+
+function render() {
+  const s = STEPS[i], stage = $("stage"), zoom = $("zoom")
+  seen.add(i)
+  $("progBar").style.width = (i + 1) / STEPS.length * 100 + "%"
+  $("prev").disabled = i === 0
+  $("first").disabled = i === 0
+  $("next").disabled = i === STEPS.length - 1
+  $("toc").querySelectorAll("button").forEach((b) => {
+    const k = Number(b.dataset.i)
+    if (k === i) { b.setAttribute("aria-current", "step"); b.scrollIntoView({ block: "nearest" }) } else b.removeAttribute("aria-current")
+    b.classList.toggle("done", seen.has(k) && k !== i)
+  })
+  $("card").innerHTML = cardHTML(s)
+
+  // 글 페이지(소개 · 기대 효과 · 시연 루트)
+  if (s.page) {
+    stage.classList.add("is-page")
+    stage.style.width = stage.style.height = ""
+    $("pagebox").innerHTML = PAGES[s.page]
+    $("cap").innerHTML = `${s.title}`
+    const bub = $("bubble")
+    bub.className = "bubble flow"
+    bub.style.maxHeight = ""
+    stage.after(bub)
+    return
+  }
+  stage.classList.remove("is-page")
+  $("pagebox").innerHTML = ""
+
+  const sh = SHOTS[s.shot], img = $("shot")
+  const pre = shotImg[s.shot]
+  if (pre && img !== pre) { pre.id = "shot"; img.replaceWith(pre) }
+  $("cap").innerHTML = `${sh.cap}<small>${sh.note}</small>`
+  zoom.querySelectorAll(".box,.dim").forEach((e) => e.remove())
+
+  let W = stage.parentElement.clientWidth
+  if (document.fullscreenElement) W = Math.min(W, (window.innerHeight - stage.getBoundingClientRect().top - 24) * sh.w / sh.h)
+  const H = W * sh.h / sh.w, u = W / sh.w
+  stage.style.width = W + "px"
+  stage.style.height = H + "px"
+
+  // 확대 — 짚는 곳(여백 포함)이 무대에 들어오게, 최대 2.4배
+  const pad = s.pad ?? 70
+  const rs = s.boxes.map((b) => R[b.r])
+  let x0 = Math.min(...rs.map((r) => r[0])) - pad, y0 = Math.min(...rs.map((r) => r[1])) - pad
+  let x1 = Math.max(...rs.map((r) => r[0] + r[2])) + pad, y1 = Math.max(...rs.map((r) => r[1] + r[3])) + pad
+  // 작은 버튼만 짚을 때 지나치게 확대되지 않도록 주변을 최소 범위만큼 함께 보여 준다
+  const MINW = sh.w * 0.42, MINH = sh.h * 0.34
+  if (x1 - x0 < MINW) { const d = (MINW - (x1 - x0)) / 2; x0 -= d; x1 += d }
+  if (y1 - y0 < MINH) { const d = (MINH - (y1 - y0)) / 2; y0 -= d; y1 += d }
+  const BW = 416, wide = W >= 760
+  const side = (x0 + x1) / 2 < sh.w * 0.55 ? "r" : "l"
+  const Wf = wide && !s.whole ? W - BW : W
+  const sc = s.whole ? 1 : Math.max(1, Math.min(MAX_S, Wf / ((x1 - x0) * u), H / ((y1 - y0) * u)))
+  const cx = (x0 + x1) / 2 * u, cy = (y0 + y1) / 2 * u
+  const fcx = Wf === W ? W / 2 : side === "r" ? Wf / 2 : BW + Wf / 2
+  const tx = Math.min(0, Math.max(W - W * sc, fcx - cx * sc))
+  const ty = Math.min(0, Math.max(H - H * sc, H / 2 - cy * sc))
+  zoom.style.transform = `translate(${tx}px, ${ty}px) scale(${sc})`
+  zoom.style.setProperty("--s", sc)
+
+  const holes = rs.map(([x, y, w, h]) => `M${x - 4} ${y - 4}h${w + 8}v${h + 8}h${-(w + 8)}z`).join("")
+  zoom.insertAdjacentHTML("beforeend", `<svg class="dim" viewBox="0 0 ${sh.w} ${sh.h}" preserveAspectRatio="none"><path fill-rule="evenodd" fill="rgba(20,22,30,.45)" d="M0 0H${sh.w}V${sh.h}H0z${holes}"/></svg>`)
+  for (const b of s.boxes) {
+    const [x, y, w, h] = R[b.r]
+    const el = document.createElement("div")
+    el.className = "box" + (b.in || y < 40 ? " in" : "") + (b.pulse ? " pulse" : "") + (b.tr ? " tr" : "")
+    el.style.cssText = `left:${x / sh.w * 100}%;top:${y / sh.h * 100}%;width:${w / sh.w * 100}%;height:${h / sh.h * 100}%;--c:${b.c || "var(--hl)"}`
+    el.innerHTML = b.tag ? `<span class="tag">${b.tag}</span>` : ""
+    zoom.append(el)
+  }
+  place(rs, s, { W, H, u, sc, tx, ty, side })
+}
+
+/** 말풍선 자리 — 짚는 곳 오른쪽 → 왼쪽 → 아래 → 위. 안 들어가면 덜 가리는 구석. 좁으면 아래로 */
+function place(rs, s, { W, H, u, sc, tx, ty, side: pref }) {
+  const bub = $("bubble"), stage = $("stage")
+  const toStage = (x, y) => [x * u * sc + tx, y * u * sc + ty]
+  const [rx0, ry0] = toStage(Math.min(...rs.map((r) => r[0])), Math.min(...rs.map((r) => r[1])))
+  const [rx1, ry1] = toStage(Math.max(...rs.map((r) => r[0] + r[2])), Math.max(...rs.map((r) => r[1] + r[3])))
+  const rxc = (rx0 + rx1) / 2, ryc = (ry0 + ry1) / 2
+  const G = 18, M = 12
+  bub.className = "bubble"
+  if (bub.parentElement !== stage) stage.append(bub)
+  bub.style.maxHeight = H - 2 * M + "px"
+  const bw = bub.offsetWidth, bh = bub.offsetHeight
+  if (W < 760) {
+    bub.style.maxHeight = ""
+    bub.className = "bubble flow"
+    stage.after(bub)
+    return
+  }
+  const cl = (v, lo, hi) => Math.max(lo, Math.min(hi, v))
+  const vy = cl(ryc - bh / 2, M, H - bh - M), hx = cl(rxc - bw / 2, M, W - bw - M)
+  const opts = [
+    ["r", rx1 + G + bw <= W - M, rx1 + G, vy],
+    ["l", rx0 - G - bw >= M, rx0 - G - bw, vy],
+    ["b", ry1 + G + bh <= H - M, hx, ry1 + G],
+    ["t", ry0 - G - bh >= M, hx, ry0 - G - bh],
+  ]
+  opts.sort((a, b) => Number(b[0] === pref) - Number(a[0] === pref))
+  const cover = (l, t) => Math.max(0, Math.min(rx1, l + bw) - Math.max(rx0, l)) * Math.max(0, Math.min(ry1, t + bh) - Math.max(ry0, t))
+  const corners = [[M, M], [W - bw - M, M], [M, H - bh - M], [W - bw - M, H - bh - M]].sort((a, b) => cover(...a) - cover(...b))
+  const hit = opts.find((o) => o[1])
+  const [sd, , left, top] = hit ?? ["n", true, ...corners[0]]
+  bub.classList.add("side-" + sd)
+  bub.style.left = left + "px"
+  bub.style.top = top + "px"
+  bub.style.setProperty("--ny", cl(ryc - top, 22, bh - 22) - 8 + "px")
+  bub.style.setProperty("--nx", cl(rxc - left, 22, bw - 22) - 8 + "px")
+}
+
+// ── 목차: 묶음 → 화면 → 단계 ──
+let lastG = "", lastS = -1
+$("toc").innerHTML = `<div class="prog"><i id="progBar"></i></div>` + STEPS.map((s, k) => {
+  let h = ""
+  if (s.grp !== lastG) h += `<div class="grp">${(lastG = s.grp)}</div>`
+  if (!s.page && s.si !== lastS) h += `<div class="scr">${s.name}</div>`
+  lastS = s.si
+  return `${h}<button type="button" data-i="${k}"${s.page ? ' class="pg"' : ""}><span>${k + 1}</span>${s.title}</button>`
+}).join("")
+$("toc").addEventListener("click", (e) => { const b = e.target.closest("button"); if (b) { i = Number(b.dataset.i); draw() } })
+$("prev").onclick = () => { if (i > 0) { i--; draw() } }
+$("next").onclick = () => { if (i < STEPS.length - 1) { i++; draw() } }
+$("first").onclick = () => { i = 0; draw() }
+
+// 발표 대사 켜고 끄기(이 브라우저에 기억)
+const sayBtn = $("sayBtn")
+sayBtn.setAttribute("aria-pressed", sayOn)
+sayBtn.onclick = () => { sayOn = !sayOn; store.set("guide-say", sayOn ? "1" : "0"); sayBtn.setAttribute("aria-pressed", sayOn); render() }
+
+// 전체 화면
+$("full").onclick = () => {
+  if (document.fullscreenElement) return void document.exitFullscreen()
+  const wrap = document.querySelector(".wrap")
+  if (!wrap.requestFullscreen) return void ($("fsHint").hidden = false)
+  wrap.requestFullscreen().catch(() => { $("fsHint").hidden = false })
+}
+document.addEventListener("fullscreenchange", () => {
+  $("full").textContent = document.fullscreenElement ? "전체 화면 끝내기" : "전체 화면"
+  $("fsHint").hidden = true
+  draw()
+})
+document.addEventListener("keydown", (e) => {
+  if (e.target.closest?.("input,select,textarea")) return
+  if (e.key === "ArrowRight") $("next").click()
+  if (e.key === "ArrowLeft") $("prev").click()
+  if (e.key === "Home") $("first").click()
+})
+
+// ── 인쇄: 화면마다 캡처 1장 + 번호 상자 + 단계 설명 + 대사 ──
+function buildPrint() {
+  const box = $("print")
+  if (box.dataset.done) return
+  box.innerHTML = SCREENS.map((sc) => {
+    if (sc.page) return `<section class="pp"><h2>${sc.title}</h2>${PAGES[sc.page]}${sc.say ? `<blockquote class="say"><b>발표 대사</b>“${sc.say}”</blockquote>` : ""}</section>`
+    const sh = SHOTS[sc.shot]
+    const marks = sc.steps.map((st, k) => st.boxes.map((b, j) => {
+      const [x, y, w, h] = R[b.r]
+      return `<i class="pbox" style="left:${x / sh.w * 100}%;top:${y / sh.h * 100}%;width:${w / sh.w * 100}%;height:${h / sh.h * 100}%">${j === 0 ? `<em>${k + 1}</em>` : ""}</i>`
+    }).join("")).join("")
+    return `<section class="pp"><div class="pg-grp">${sc.grp}</div><h2>${sc.name}</h2>
+      <div class="pfig"><img src="${sh.src}" alt="${sh.cap}">${marks}</div>
+      <ol>${sc.steps.map((st) => `<li><b>${st.title}</b> — ${st.body.replace(/<\/?p>/g, " ")}</li>`).join("")}</ol>
+      ${sc.say ? `<blockquote class="say"><b>발표 대사</b>“${sc.say}”</blockquote>` : ""}</section>`
+  }).join("")
+  box.dataset.done = "1"
+}
+window.addEventListener("beforeprint", buildPrint)
+$("printBtn").onclick = () => { buildPrint(); setTimeout(() => window.print(), 50) }
+
+new ResizeObserver(() => draw()).observe($("stage").parentElement)
+draw()
+ready(STEPS[0].shot).then(preloadAll)
+
+</script>
+</body>
+</html>

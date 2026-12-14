@@ -81,6 +81,7 @@ function Shell() {
         {user && (
           <div style={{ marginTop: 20, paddingTop: 14, borderTop: '1px solid var(--border)', fontSize: 12, color: 'var(--text-muted)' }}>
             <div style={{ marginBottom: 6 }}>{user.name || user.username}{user.department ? ` · ${user.department}` : ''}</div>
+            <a href="/guide/foamnote-guide.html" target="_blank" rel="noreferrer" className="btn-ghost" style={{ width: '100%', display: 'block', textAlign: 'center', boxSizing: 'border-box', marginBottom: 6, textDecoration: 'none' }}>📖 사용설명</a>
             <button type="button" className="btn-ghost" style={{ width: '100%' }} onClick={doLogout}>로그아웃</button>
           </div>
         )}

@@ -63,6 +63,9 @@ export default function Login() {
           {loading ? '로그인 중…' : '로그인'}
         </button>
       </form>
+      <a href="/guide/foamnote-guide.html" target="_blank" rel="noreferrer" className="login-guide-link">
+        📖 사용설명 보기
+      </a>
     </div>
   );
 }
