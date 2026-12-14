@@ -37,8 +37,11 @@ export default function Login() {
 
   return (
     <div style={{ minHeight: '100vh', display: 'flex', flexDirection: 'column', alignItems: 'center', justifyContent: 'center', background: 'var(--bg)', gap: 12 }}>
-      <div className="login-mascot-wrap" aria-hidden="true">
-        <img src={mascotLoginImg} alt="" className="login-mascot-img" />
+      <div className="login-mascot-wrap">
+        <img src={mascotLoginImg} alt="" aria-hidden="true" className="login-mascot-img" />
+        <a href="/viewer" className="login-mascot-bubble">
+          계정 없이 뷰어(조회 전용 데모)로 둘러보기
+        </a>
       </div>
       {loginMessage && (
         <div className="card" style={{ width: 320, background: '#fdeee3', whiteSpace: 'pre-wrap', fontSize: 13 }}>{loginMessage}</div>
@@ -60,9 +63,6 @@ export default function Login() {
           {loading ? '로그인 중…' : '로그인'}
         </button>
       </form>
-      <a href="/viewer" style={{ fontSize: 13, color: 'var(--muted, #888)', textDecoration: 'underline' }}>
-        계정 없이 뷰어(조회 전용 데모)로 둘러보기
-      </a>
     </div>
   );
 }

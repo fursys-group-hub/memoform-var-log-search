@@ -24,8 +24,8 @@ body {
 
 :root { padding-top: env(safe-area-inset-top, 0px); padding-bottom: env(safe-area-inset-bottom, 0px); }
 
-/* 로그인 화면 마스코트 - 로그인 카드 위에서 은은하게 떠다니며 맞아주는 용도. 장식만 담당하므로
-   스크린리더에는 읽히지 않게 한다(aria-hidden, alt=""). */
+/* 로그인 화면 마스코트 - 로그인 카드 위에서 은은하게 떠다니며 맞아주는 용도. 이미지 자체는 장식이라
+   스크린리더에는 읽히지 않게 하지만(aria-hidden, alt=""), 우측 상단 말풍선(뷰어 안내)은 실제 링크다. */
 .login-mascot-wrap {
   position: relative; width: 170px; height: 170px;
   display: flex; align-items: center; justify-content: center; margin-bottom: -8px;
@@ -43,9 +43,26 @@ body {
   0%, 100% { transform: translateY(0) rotate(-1.5deg); }
   50% { transform: translateY(-8px) rotate(1.5deg); }
 }
+/* 뷰어 안내 말풍선 - 캐릭터 우측 상단에 흰 배경+보라 테두리 타일로 띄우고, 꼬리는 캐릭터 쪽(좌하단)을 가리킨다. */
+.login-mascot-bubble {
+  position: absolute; top: -18px; right: -96px; z-index: 2;
+  width: 132px; padding: 9px 11px; border-radius: 14px;
+  background: #fff; border: 2px solid #7c6ff0;
+  box-shadow: 0 4px 12px rgba(99, 85, 224, 0.25);
+  color: #000; font-size: 14px; font-weight: 700; line-height: 1.35;
+  text-align: center; text-decoration: none;
+}
+.login-mascot-bubble:hover { background: #f7f5ff; }
+.login-mascot-bubble::after {
+  content: ''; position: absolute; left: 20px; bottom: -9px;
+  width: 14px; height: 14px; background: #fff;
+  border-right: 2px solid #7c6ff0; border-bottom: 2px solid #7c6ff0;
+  border-bottom-right-radius: 3px; transform: rotate(45deg);
+}
 @media (max-width: 480px) {
   .login-mascot-wrap { width: 130px; height: 130px; }
   .login-mascot-img { width: 106px; }
+  .login-mascot-bubble { width: 112px; right: -72px; font-size: 12px; padding: 7px 9px; }
 }
 .app-shell { display: flex; min-height: 100vh; }
 
