@@ -7,6 +7,7 @@
     "dev": "npm run build --workspace=client && node --env-file=.dev.vars server/index.mjs",
     "dev:client": "npm run dev --workspace=client",
     "build": "npm run build --workspace=client",
+    "build:demo": "npm run build:demo --workspace=client",
     "start": "node server/index.mjs",
     "db:schema": "node scripts/pg-apply-schema.mjs",
     "db:import-d1": "node scripts/pg-import-d1.mjs"

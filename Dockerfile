@@ -10,6 +10,8 @@ ENV NODE_ENV=development
 RUN npm ci --include=dev
 COPY . .
 RUN npm run build
+# 로그인 없이 가짜 데이터만 보여주는 뷰어(데모) 빌드 - 실제 빌드(dist)와는 완전히 분리된 산출물(dist-demo)
+RUN npm run build:demo
 
 # 2) 실행 이미지: Node 서버(/api + 정적 파일)
 FROM node:22-alpine
@@ -23,6 +25,7 @@ COPY functions functions
 COPY shared shared
 COPY server server
 COPY --from=build /app/client/dist client/dist
+COPY --from=build /app/client/dist-demo client/dist-demo
 USER node
 EXPOSE 3000
 # 앱은 IPv4/IPv6 모두 듣지만, 점검은 IPv4 주소로 명시한다(alpine 의 localhost 는 ::1 을 먼저 시도)

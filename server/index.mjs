@@ -13,6 +13,7 @@ import { closeNodePools } from '../functions/lib/pgdb.js';
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const DIST = path.join(ROOT, 'client', 'dist');
+const DIST_DEMO = path.join(ROOT, 'client', 'dist-demo');
 const PORT = Number(process.env.PORT) || 3000;
 
 if (!process.env.DATABASE_URL) {
@@ -21,9 +22,32 @@ if (!process.env.DATABASE_URL) {
 }
 
 const indexHtml = readFileSync(path.join(DIST, 'index.html'), 'utf8');
+// 뷰어(데모) 빌드는 선택 사항이다(client/dist-demo가 없을 수도 있음) - 없으면 /viewer 라우트 자체를 등록하지 않는다.
+let indexHtmlDemo = null;
+try { indexHtmlDemo = readFileSync(path.join(DIST_DEMO, 'index.html'), 'utf8'); } catch {}
+
 const server = new Hono();
 
 server.all('/api/*', (c) => handleApi(c.req.raw, process.env));
+
+// 로그인 없이 가짜 데이터만 조회하는 뷰어 - 실제 앱(/)과 완전히 분리된 정적 빌드를 /viewer 아래에 그대로 서빙한다.
+// 반드시 실제 앱의 /assets, / 라우트보다 먼저 등록해야 더 구체적인 /viewer/* 경로가 먼저 매칭된다.
+if (indexHtmlDemo) {
+  server.use('/viewer/assets/*', async (c, next) => {
+    await next();
+    if (c.res.status === 200) c.header('Cache-Control', 'public, max-age=31536000, immutable');
+  });
+  server.use(
+    '/viewer/*',
+    serveStatic({
+      root: path.relative(process.cwd(), DIST_DEMO) || '.',
+      rewriteRequestPath: (p) => p.replace(/^\/viewer/, '') || '/',
+    })
+  );
+  server.get('/viewer/assets/*', (c) => c.notFound());
+  server.get('/viewer', (c) => { c.header('Cache-Control', 'no-cache'); return c.html(indexHtmlDemo); });
+  server.get('/viewer/*', (c) => { c.header('Cache-Control', 'no-cache'); return c.html(indexHtmlDemo); });
+}
 
 // 해시가 붙은 빌드 파일은 오래 캐시, index.html 은 항상 새로
 server.use('/assets/*', async (c, next) => {

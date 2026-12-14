@@ -60,6 +60,9 @@ export default function Login() {
           {loading ? '로그인 중…' : '로그인'}
         </button>
       </form>
+      <a href="/viewer" style={{ fontSize: 13, color: 'var(--muted, #888)', textDecoration: 'underline' }}>
+        계정 없이 뷰어(조회 전용 데모)로 둘러보기
+      </a>
     </div>
   );
 }

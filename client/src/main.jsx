@@ -15,7 +15,7 @@ window.addEventListener('wheel', () => {
 
 ReactDOM.createRoot(document.getElementById('root')).render(
   <React.StrictMode>
-    <BrowserRouter>
+    <BrowserRouter basename={import.meta.env.VITE_DEMO_MODE === 'true' ? '/viewer' : '/'}>
       <App />
     </BrowserRouter>
   </React.StrictMode>
