@@ -1001,19 +1001,23 @@ function FoamSizePanel({ can }) {
   }
 
   const statusText = (size) => status[size] === 'error' ? (rowError[size] || '저장 실패') : status[size] === 'saving' ? '저장 중…' : status[size] === 'saved' ? '저장됨' : '';
+  // 높이 보정은 K/KK를 K 하나로 통일했다 - KK는 더 이상 쓰지 않으므로 치수·보정계수 설정에서도 숨긴다
+  // (서버 데이터 자체는 건드리지 않는다 - 과거 기록 조회 등에 남아있어도 무해하다).
+  const visibleSizes = sizes.filter((s) => s.size !== 'KK');
+  const visibleCorrections = corrections.filter((c) => c.size !== 'KK');
 
   return (
     <div className="card">
       <p className="hint-text">
-        사이즈별 실제 발포 바닥 치수(cm)입니다. 기본 배합(목표 총량)은 K/KK 공통이지만, 높이 보정은 K·KK의
-        바닥 면적이 서로 달라 치수·보정계수를 각각 따로 등록합니다. [블럭 배합 계산 &gt; 높이 보정하기]가 이 설정을
+        사이즈별 실제 발포 바닥 치수(cm)입니다. 기본 배합(목표 총량)은 K/KK 공통이고, 높이 보정도 K 하나로
+        통일해 KK도 K와 같은 치수·보정계수를 씁니다. [블럭 배합 계산 &gt; 높이 보정하기]가 이 설정을
         조회해 계산하며, 치수를 바꿔도 기존 레시피·발포기록·계산 이력은 바뀌지 않습니다.
       </p>
       <div className="desktop-only-table">
         <table>
           <thead><tr><th>사이즈</th><th>가로(cm)</th><th>세로(cm)</th><th>상태</th></tr></thead>
           <tbody>
-            {sizes.map((s) => (
+            {visibleSizes.map((s) => (
               <tr key={s.size}>
                 <td>{s.size}</td>
                 <td><input type="number" step="any" disabled={!can('settings.foam_size', 'edit')} style={{ width: 80 }} value={draft[s.size]?.width_cm ?? ''} onChange={(e) => setDraft((d) => ({ ...d, [s.size]: { ...d[s.size], width_cm: e.target.value } }))} /></td>
@@ -1028,7 +1032,7 @@ function FoamSizePanel({ can }) {
         </table>
       </div>
       <div className="setting-cards">
-        {sizes.map((s) => (
+        {visibleSizes.map((s) => (
           <div className="setting-card" key={s.size}>
             <div className="setting-card-title"><span>{s.size}</span></div>
             <div className="setting-card-row"><span>가로(cm)</span><input type="number" step="any" disabled={!can('settings.foam_size', 'edit')} style={{ width: 80 }} value={draft[s.size]?.width_cm ?? ''} onChange={(e) => setDraft((d) => ({ ...d, [s.size]: { ...d[s.size], width_cm: e.target.value } }))} /></div>
@@ -1046,7 +1050,7 @@ function FoamSizePanel({ can }) {
         <table>
           <thead><tr><th>제품구분</th><th>사이즈</th><th>보정계수</th><th>측정일</th><th>메모</th><th></th></tr></thead>
           <tbody>
-            {corrections.map((c) => (
+            {visibleCorrections.map((c) => (
               <tr key={c.id}>
                 <td>{c.product_type}</td><td>{c.size}</td><td>{c.factor}</td><td>{c.measured_at || '-'}</td><td>{c.note || '-'}</td>
                 <td><PermissionButton pageKey="settings.foam_size" action="delete" className="btn-danger" onClick={() => removeCorrection(c.id)}>삭제</PermissionButton></td>
@@ -1056,7 +1060,7 @@ function FoamSizePanel({ can }) {
         </table>
       </div>
       <div className="setting-cards">
-        {corrections.map((c) => (
+        {visibleCorrections.map((c) => (
           <div className="setting-card" key={c.id}>
             <div className="setting-card-title"><span>{c.product_type} · {c.size}</span></div>
             <div className="setting-card-row"><span>보정계수</span><span>{c.factor}</span></div>
@@ -1075,7 +1079,7 @@ function FoamSizePanel({ can }) {
             <div className="field">
               <label>사이즈</label>
               <select value={corrForm.size} onChange={(e) => setCorrForm((f) => ({ ...f, size: e.target.value }))}>
-                {sizes.map((s) => <option key={s.size} value={s.size}>{s.size}</option>)}
+                {visibleSizes.map((s) => <option key={s.size} value={s.size}>{s.size}</option>)}
               </select>
             </div>
             <div className="field"><label>보정계수</label><input type="number" step="any" value={corrForm.factor} onChange={(e) => setCorrForm((f) => ({ ...f, factor: e.target.value }))} /></div>
