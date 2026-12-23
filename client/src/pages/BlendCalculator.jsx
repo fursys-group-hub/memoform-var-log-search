@@ -161,8 +161,9 @@ export default function BlendCalculator() {
   // 목표중량을 직접 수정하면(아래 onChange) 그 사이즈의 기준을 지워서 다음 보정은 새로 입력한 값부터 다시 시작한다.
   const [correctionBase, setCorrectionBase] = useState({});
   const [correctionMeta, setCorrectionMeta] = useState({}); // size -> 마지막 적용에 쓴 치수·계수(이력 보존용)
-  // K(=K/KK 통일)는 공통 기준 총량을 덮어쓰지 않고, K 보정 결과를 따로 보관한다(없으면 보정 없음 = 공통 K/KK 한 행).
-  const [kCorrection, setKCorrection] = useState(null);
+  // 높이 보정 사이즈(S/SS/Q/K) -> targets 키. K만 내부 식별자가 K_KK라 따로 매핑한다(K/KK 보정은 하나로
+  // 통일되어 S/SS/Q와 똑같이 공통 목표 총량(K_KK)을 직접 덮어쓴다 - 별도 결과 행을 만들지 않는다).
+  const hcTargetKey = (size) => (size === 'K' ? 'K_KK' : size);
 
   // 계산 이력으로 새 계산 시작 - 당시 기준(레시피/시험발포)·사이즈별 목표 총량을 그대로 입력값으로 채운다.
   // 레시피·원료·하위 구성·액비는 ref_type+ref_id를 그대로 선택하는 것만으로 아래 기존 로직이 항상 그 기준을
@@ -195,7 +196,6 @@ export default function BlendCalculator() {
     // 높이 보정은 이력에 입력값으로 남아있지 않으므로(결과에만 반영됨) 새로 시작한다 - 임의로 값을 채우지 않는다.
     setCorrectionBase({});
     setCorrectionMeta({});
-    setKCorrection(null);
     clearConfirmation();
     setError('');
     setDownloadNote('');
@@ -357,13 +357,6 @@ export default function BlendCalculator() {
     return referenceTotals(refMaterials);
   }, [refDetail, refMaterials]);
 
-  // 공통 K/KK 기준 총량이나 기준(레시피/시험발포)이 바뀌면 K 보정 결과는 더 이상 유효하지 않다 - 무효화하고
-  // 다시 계산하도록 요구한다(재보정은 늘 이 공통 기준에서 새로 시작해 중복 가산을 막는다).
-  useEffect(() => {
-    setKCorrection(null);
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [targets.K_KK, refTotals]);
-
   const baseName = refDetail
     ? (refType === 'recipe' ? refDetail.name : `${refDetail.production_date || ''} ${refDetail.specimen_no || refDetail.lot || ''} (${refDetail.recipe_name || '레시피 미지정'})`)
     : '';
@@ -396,14 +389,9 @@ export default function BlendCalculator() {
     return { ...row, polKg: scaled?.polKg ?? null, mdiKg: scaled?.mdiKg ?? null, error: scaled ? null : '계산 불가' };
   }), [targets, refTotals]);
 
-  // K 보정이 있으면 공통 K/KK 행에 덧붙여 따로 보여준다(공통 행은 그대로 두고 덮어쓰지 않음).
-  // 보정이 없으면 공통 K/KK 한 행만 남는다.
-  const kkCorrectionRows = useMemo(() => {
-    if (!kCorrection) return [];
-    return [{ key: 'K', label: 'K 보정', polKg: kCorrection.polKg, mdiKg: kCorrection.mdiKg, error: null }];
-  }, [kCorrection]);
-  // 화면/PNG 표시용 - 기본 S·SS·Q·K/KK 행 + (있으면) K 보정 행.
-  const displayRows = useMemo(() => [...rows, ...kkCorrectionRows], [rows, kkCorrectionRows]);
+  // K 높이 보정도 S/SS/Q와 똑같이 공통 K/KK 목표 총량(targets.K_KK)을 직접 덮어쓰므로 별도 행이 없다 -
+  // 화면/PNG 표시는 기본 S·SS·Q·K/KK 네 행 그대로다.
+  const displayRows = rows;
 
   // 일부 사이즈만 입력해도 '계산 확정'을 허용한다: 입력한(빈칸이 아닌) 행 중 하나라도 오류가 있으면 차단하고,
   // 전부 빈칸이면 차단한다. 나머지 빈칸 행은 '—'로만 표시하고 0이나 다른 행의 값으로 채우지 않는다.
@@ -418,7 +406,6 @@ export default function BlendCalculator() {
     const row = corrections.find((c) => c.product_type === productType && c.size === size);
     return row ? { factor: row.factor, source: 'registered', measured_at: row.measured_at, note: row.note } : { factor: 1, source: 'default' };
   }
-  const isKSize = hcSize === 'K';
   const hcDims = foamSizeByKey[hcSize];
   const hcFactorInfo = getFactorInfo(refDetail?.product_type || '', hcSize);
   // 기준(레시피 또는 레시피 연결된 생산기록)을 새로 고르면 그 레시피의 목표밀도를 우선 불러와 채운다 -
@@ -437,8 +424,7 @@ export default function BlendCalculator() {
       : recipes.find((r) => r.id === refDetail.recipe_id)?.target_density;
     setHcDensity(recipeDensity != null ? String(recipeDensity) : '');
   }, [refType, selectedId, refDetail, recipes]);
-  // K는 공통 K/KK 기준 총량에서 항상 새로 계산한다(보정 결과로 기준을 덮어쓰지 않으므로 재보정해도 중복 가산되지 않음).
-  const hcBaseWeight = isKSize ? targets.K_KK : (correctionBase[hcSize] ?? targets[hcSize]);
+  const hcBaseWeight = correctionBase[hcTargetKey(hcSize)] ?? targets[hcTargetKey(hcSize)];
   const hcPreview = useMemo(() => computeHeightCorrection({
     widthCm: hcDims?.width_cm, depthCm: hcDims?.depth_cm, densityKgM3: hcDensity, heightCm: hcHeight,
     baseWeightKg: hcBaseWeight, factor: hcFactorInfo.factor,
@@ -446,20 +432,15 @@ export default function BlendCalculator() {
 
   function applyHeightCorrection() {
     if (hcPreview.error) return;
-    const size = hcSize;
+    const size = hcTargetKey(hcSize);
     const meta = {
       width_cm: hcDims.width_cm, depth_cm: hcDims.depth_cm, density_kgm3: Number(hcDensity), height_cm: Number(hcHeight),
       factor: hcFactorInfo.factor, factor_source: hcFactorInfo.source,
       base_weight_kg: hcBaseWeight, correction_kg: hcPreview.roundedCorrectionKg, corrected_total_kg: hcPreview.roundedCorrectedTotalKg,
     };
-    if (isKSize) {
-      const scaled = scaleReference(refTotals, hcPreview.roundedCorrectedTotalKg);
-      setKCorrection({ ...meta, polKg: scaled?.polKg ?? null, mdiKg: scaled?.mdiKg ?? null });
-    } else {
-      setCorrectionBase((b) => (size in b ? b : { ...b, [size]: Number(targets[size]) }));
-      setCorrectionMeta((m) => ({ ...m, [size]: meta }));
-      setTargets((t) => ({ ...t, [size]: String(hcPreview.roundedCorrectedTotalKg) }));
-    }
+    setCorrectionBase((b) => (size in b ? b : { ...b, [size]: Number(targets[size]) }));
+    setCorrectionMeta((m) => ({ ...m, [size]: meta }));
+    setTargets((t) => ({ ...t, [size]: String(hcPreview.roundedCorrectedTotalKg) }));
     // 입력이 바뀌면 미확정 상태가 된다 - 이전 확정/다운로드 성공 안내는 지금 상태와 맞지 않으므로 지운다.
     setConfirmNote('');
     setDownloadNote('');
@@ -483,17 +464,17 @@ export default function BlendCalculator() {
 
   const allRowsReady = canDownload;
 
-  // 확정 결과(POL/MDI, 사용한 치수·계수)를 PNG/저장에 함께 쓴다. K 보정 행은 kCorrection에서,
-  // 나머지(S/SS/Q, 공통 K/KK)는 correctionMeta에서 가져온다(겹치지 않는 키라 그대로 합쳐도 안전).
+  // 확정 결과(POL/MDI, 사용한 치수·계수)를 PNG/저장에 함께 쓴다 - correctionMeta에서 그대로 가져온다
+  // (K/KK도 이제 S/SS/Q와 같은 방식으로 correctionMeta.K_KK에 보관된다).
   const resultRows = useMemo(() => displayRows.map((r) => ({
     label: r.label, polKg: r.polKg, mdiKg: r.mdiKg,
-    correction: (r.key === 'K' ? kCorrection : null) || correctionMeta[r.key] || null,
-  })), [displayRows, correctionMeta, kCorrection]);
+    correction: correctionMeta[r.key] || null,
+  })), [displayRows, correctionMeta]);
 
   // 지금 입력(기준·목표중량·보정)을 요약한 서명 - 확정 시점의 서명과 같을 때만 "확정된 결과 그대로"로 간주한다.
   // (중간에 아무것도 안 바꿨는데 '확정'을 또 누르는 경우를 막는 데도 같은 서명을 쓴다 = 중복 확정 방지)
   function inputSignature() {
-    return JSON.stringify({ refType, selectedId, targets, correctionMeta, kCorrection });
+    return JSON.stringify({ refType, selectedId, targets, correctionMeta });
   }
   const isConfirmedCurrent = canDownload && confirmedId != null && confirmedSignature === inputSignature();
 
@@ -808,10 +789,10 @@ export default function BlendCalculator() {
                   {HC_SIZE_OPTIONS.map((r) => <option key={r.key} value={r.key}>{r.label}</option>)}
                 </select>
               </div>
-              {isKSize && (
+              {hcSize === 'K' && (
                 <p className="hint-text" style={{ marginTop: -4 }}>
-                  공통 K/KK 목표 총량({targets.K_KK ? formatKg(Number(targets.K_KK)) : '미입력'}) 기준으로 K 바닥 면적만큼 따로 보정합니다(KK도 이 결과를 그대로 씁니다). 공통 값은 그대로 둡니다.
-                  {kCorrection && <><br />이미 K 보정이 적용되어 있습니다 - 다시 적용하면 공통 기준에서 새로 계산합니다(중복 가산 없음).</>}
+                  공통 K/KK 목표 총량을 K 바닥 면적 기준으로 보정합니다(KK도 이 결과를 그대로 씁니다).
+                  {correctionMeta.K_KK && <><br />이미 K/KK 보정이 적용되어 있습니다 - 다시 적용해도 중복 가산되지 않습니다.</>}
                 </p>
               )}
               <p className="hint-text" style={{ marginTop: -4 }}>
@@ -848,8 +829,8 @@ export default function BlendCalculator() {
               )}
               <button className="btn-primary" onClick={applyHeightCorrection} disabled={!!hcPreview.error}>계산에 적용</button>
               <p className="hint-text">
-                {isKSize
-                  ? '적용을 눌러야 K 보정 결과(K 보정 행, KK도 동일 적용)로 반영됩니다. 공통 K/KK 목표 총량·다른 사이즈·원본 기록은 바뀌지 않습니다.'
+                {hcSize === 'K'
+                  ? '적용을 눌러야 위 K/KK 목표 총량에 반영됩니다(KK도 동일 적용). 다른 사이즈·원본 기록은 바뀌지 않습니다.'
                   : `적용을 눌러야 위 ${hcSize} 목표 중량에 반영됩니다. 다른 사이즈·원본 기록은 바뀌지 않습니다.`}
               </p>
             </div>
